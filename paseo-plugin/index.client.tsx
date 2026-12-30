@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Modal, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Modal as RNModal, Pressable, Text, View, useWindowDimensions } from "react-native";
@@ -20,7 +20,7 @@ function Providers({ children }: { children: ReactNode }) {
 
 /**
  * The AI accounts window, floating over the whole page like Paseo's usage window but sized for
- * the list: up to 820 x 880 on wide screens; on phones Paseo's own bottom sheet.
+ * the list: up to 820 x 880 on wide screens; on phones a bottom sheet that fits its content.
  */
 function FloatingWindow({ open, onClose, theme, compact, title, children }: {
   open: boolean;
@@ -33,13 +33,42 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
   const { width, height } = useWindowDimensions();
   const c = theme.colors;
   if (compact || width < 640) {
-    // Phones: Paseo's own sheet, which keeps clear of the status bar and gesture area.
+    // Phones: a bottom sheet sized to its content (Paseo's own sheet is fixed at 92% height),
+    // capped below the status bar, with room for the gesture bar.
     return (
-      <Modal title={title} open={open} onOpenChange={(o) => !o && onClose()}>
-        <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
-          {children}
-        </Modal.Content>
-      </Modal>
+      <RNModal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
+        <View style={{ flex: 1, justifyContent: "flex-end" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            onPress={onClose}
+            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.55)" }}
+          />
+          <View
+            style={{
+              maxHeight: Math.round(height * 0.88),
+              backgroundColor: c.surface0,
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              borderColor: c.border,
+              borderTopWidth: 1,
+              paddingBottom: 24,
+              overflow: "hidden",
+            }}
+          >
+            <View style={{ alignItems: "center", paddingTop: 8 }}>
+              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: c.border }} />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 12, borderBottomColor: c.border, borderBottomWidth: 1 }}>
+              <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{title}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
+                <Icon name="X" size={20} color={c.foregroundMuted} />
+              </Pressable>
+            </View>
+            <View style={{ flexShrink: 1 }}>{children}</View>
+          </View>
+        </View>
+      </RNModal>
     );
   }
   const w = Math.min(820, Math.round(width * 0.92));

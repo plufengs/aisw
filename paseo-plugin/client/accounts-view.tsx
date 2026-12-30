@@ -94,7 +94,7 @@ function useStyles(theme: PluginTheme, compact: boolean) {
       c,
       /** Phone-width layout: rows stack instead of using fixed columns. */
       narrow: compact,
-      content: { padding: compact ? 12 : 20, paddingBottom: compact ? 40 : 20, gap: 14 },
+      content: { padding: compact ? 12 : 20, paddingBottom: compact ? 12 : 20, gap: 14 },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10 },
       section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 12, overflow: "hidden" as const },
       sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
