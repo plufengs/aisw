@@ -3,7 +3,7 @@ import { openExternalUrl, useRpc, useSettings, useTranslation } from "@getpaseo/
 import { Icon, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import {
   ACCOUNT_NAME_RE,
   AISW_PROVIDERS,
@@ -87,7 +87,9 @@ function useStyles(theme: PluginTheme, compact: boolean) {
     const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" };
     return {
       c,
-      content: { padding: compact ? 12 : 20, gap: 14 },
+      /** Phone-width layout: rows stack instead of using fixed columns. */
+      narrow: compact,
+      content: { padding: compact ? 12 : 20, paddingBottom: compact ? 40 : 20, gap: 14 },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10 },
       section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 12, overflow: "hidden" as const },
       sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
@@ -181,7 +183,7 @@ function Bar({ s, pct, tonePct, width }: { s: Styles; pct: number | undefined; t
 /** Inline quota values for one account row: "G5h 2%  Gwk 6%  C5h 24%  Cwk 21%". */
 function QuotaInline({ s, a, entry, display }: { s: Styles; a: Account; entry: CachedUsage; display: Display }) {
   return (
-    <View style={[s.row, { gap: 7, flexShrink: 0 }]}>
+    <View style={[s.row, s.narrow ? { flexWrap: "wrap", columnGap: 12, rowGap: 2 } : { gap: 7, flexShrink: 0 }]}>
       {sortWindows(entry.result.windows ?? []).map((w) => (
         <View key={`${w.group}/${w.label}`} style={[s.row, { gap: 2 }]}>
           <Text style={s.tiny}>{windowShort(a.provider, w)}</Text>
@@ -216,9 +218,26 @@ function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }:
 }) {
   const credits = creditsOf(entry?.result.notes);
   return (
-    <View style={{ gap: 8, paddingTop: 6, paddingLeft: 18 }}>
+    <View style={{ gap: s.narrow ? 12 : 8, paddingTop: 6, paddingLeft: s.narrow ? 0 : 18 }}>
       {sortWindows(entry?.result.windows ?? []).map((w) => {
         const key = pinKey(a.provider, w);
+        const used = display === "used" && w.remaining_percent != null ? 100 - w.remaining_percent : w.remaining_percent;
+        const pctText =
+          w.remaining_percent == null ? "-" : t(display === "used" ? "used" : "remaining", { pct: fmtPct(w.remaining_percent, display) });
+        if (s.narrow)
+          return (
+            <View key={key} style={{ gap: 5 }}>
+              <View style={s.row}>
+                <Text style={[s.small, { flex: 1 }]} numberOfLines={1}>
+                  {windowLong(a.provider, w)}
+                </Text>
+                <Text style={[s.small, { fontVariant: ["tabular-nums"] }]}>{pctText}</Text>
+                {pins ? <PinButton s={s} t={t} pinned={pins.isPinned(key)} onPress={() => pins.toggle(key, pins.allKeys)} /> : null}
+              </View>
+              <Bar s={s} pct={used} tonePct={w.remaining_percent} width="flex" />
+              {w.resets_at ? <Text style={s.tiny}>{t("resetsIn", { time: relTime(w.resets_at, now) })}</Text> : null}
+            </View>
+          );
         return (
           <View key={key} style={s.row}>
             <Text style={[s.muted, { width: 190 }]} numberOfLines={1}>
@@ -276,8 +295,43 @@ function AccountRow(props: {
   const [open, setOpen] = useState(a.active);
   const [confirming, setConfirming] = useState(false);
   const hasQuota = !!entry && !entry.result.error && (entry.result.windows ?? []).length > 0;
+  const action = a.active ? (
+    <View style={s.badge}>
+      <Text style={s.badgeText}>{t("live")}</Text>
+    </View>
+  ) : (
+    <Button s={s} label={t("use")} onPress={() => setConfirming(true)} disabled={switching || confirming} ghost />
+  );
+  const head = s.narrow ? (
+    <View style={{ gap: 4 }}>
+      <View style={s.row}>
+        <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flex: 1, minWidth: 0 }]}>
+          <View style={s.dot(a.active)} />
+          <Text style={s.name} numberOfLines={1}>
+            {a.name}
+          </Text>
+          {a.plan ? (
+            <View style={s.plan}>
+              <Text style={s.tiny}>{a.plan}</Text>
+            </View>
+          ) : null}
+          {checking ? <Text style={s.tiny}>…</Text> : null}
+        </Pressable>
+        {action}
+      </View>
+      <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 18, gap: 4 }}>
+        {a.email ? (
+          <Text style={s.tiny} numberOfLines={1}>
+            {a.email}
+          </Text>
+        ) : null}
+        {hasQuota && !open ? <QuotaInline s={s} a={a} entry={entry!} display={display} /> : null}
+      </Pressable>
+    </View>
+  ) : null;
   return (
     <View style={s.account(a.active)}>
+      {head ?? (
       <View style={s.row}>
         <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flex: 1, minWidth: 0 }]}>
           <View style={s.dot(a.active)} />
@@ -296,33 +350,30 @@ function AccountRow(props: {
           {hasQuota ? <QuotaInline s={s} a={a} entry={entry!} display={display} /> : null}
           {!entry && !checking ? <Text style={s.tiny}>—</Text> : null}
         </Pressable>
-        {a.active ? (
-          <View style={s.badge}>
-            <Text style={s.badgeText}>{t("live")}</Text>
-          </View>
-        ) : (
-          <Button s={s} label={t("use")} onPress={() => setConfirming(true)} disabled={switching || confirming} ghost />
-        )}
+        {action}
       </View>
+      )}
       {entry?.result.error ? (
-        <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 15 }}>
+        <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 18 }}>
           <Text style={s.danger} numberOfLines={open ? undefined : 1}>
             {entry.result.error}
           </Text>
         </Pressable>
       ) : null}
       {confirming ? (
-        <View style={[s.confirm, { marginLeft: 15 }]}>
-          <Text style={[s.small, { flex: 1 }]}>{t("switchBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
-          <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
-          <Button
-            s={s}
-            label={t("switchConfirm")}
-            onPress={() => {
-              setConfirming(false);
-              onUse();
-            }}
-          />
+        <View style={[s.confirm, s.narrow ? { flexDirection: "column", alignItems: "stretch" } : { marginLeft: 18 }]}>
+          <Text style={[s.small, s.narrow ? null : { flex: 1 }]}>{t("switchBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
+          <View style={[s.row, { justifyContent: "flex-end" }]}>
+            <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
+            <Button
+              s={s}
+              label={t("switchConfirm")}
+              onPress={() => {
+                setConfirming(false);
+                onUse();
+              }}
+            />
+          </View>
         </View>
       ) : null}
       {open ? (
@@ -531,7 +582,8 @@ export interface AccountsViewProps {
 /** The AI accounts list, shown inside the floating window opened from the sidebar summary. */
 export function AccountsView({ theme, layout }: AccountsViewProps) {
   const { t } = useTranslation(messages);
-  const s = useStyles(theme, true);
+  const { width } = useWindowDimensions();
+  const s = useStyles(theme, layout.compact || width < 640);
   const pinsApi = usePins();
   const toast = useToast();
   const qc = useQueryClient();

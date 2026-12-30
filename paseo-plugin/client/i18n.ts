@@ -92,7 +92,7 @@ export const messages = defineTranslations({
       refreshAll: "查询额度",
       refreshing: "正在查询 {{target}}…",
       queued: "还有 {{count}} 个排队中",
-      lastChecked: "{{when}}查询",
+      lastChecked: "上次查询：{{when}}",
       neverChecked: "尚未查询额度",
       live: "当前",
       use: "切换",

@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { Icon, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Modal as RNModal, Pressable, Text, View, useWindowDimensions } from "react-native";
@@ -20,7 +20,7 @@ function Providers({ children }: { children: ReactNode }) {
 
 /**
  * The AI accounts window, floating over the whole page like Paseo's usage window but sized for
- * the list: up to 820 x 880 on wide screens, full screen on phones.
+ * the list: up to 820 x 880 on wide screens; on phones Paseo's own bottom sheet.
  */
 function FloatingWindow({ open, onClose, theme, compact, title, children }: {
   open: boolean;
@@ -32,8 +32,18 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
 }) {
   const { width, height } = useWindowDimensions();
   const c = theme.colors;
-  const w = compact ? width : Math.min(820, Math.round(width * 0.92));
-  const h = compact ? height : Math.min(880, Math.round(height * 0.88));
+  if (compact || width < 640) {
+    // Phones: Paseo's own sheet, which keeps clear of the status bar and gesture area.
+    return (
+      <Modal title={title} open={open} onOpenChange={(o) => !o && onClose()}>
+        <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
+          {children}
+        </Modal.Content>
+      </Modal>
+    );
+  }
+  const w = Math.min(820, Math.round(width * 0.92));
+  const h = Math.min(880, Math.round(height * 0.88));
   return (
     <RNModal visible={open} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable
@@ -49,8 +59,8 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
             maxHeight: h,
             backgroundColor: c.surface0,
             borderColor: c.border,
-            borderWidth: compact ? 0 : 1,
-            borderRadius: compact ? 0 : 14,
+            borderWidth: 1,
+            borderRadius: 14,
             overflow: "hidden",
             cursor: "auto",
           } as object}
