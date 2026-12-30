@@ -2,9 +2,8 @@ aisw accounts is an upgraded usage view for Paseo with multi-account management 
 
 ## What it adds
 
-- **Sidebar summary** in the style of Paseo's usage row: each provider's icon with the live account's pinned quota values, colored when a window runs low. Pressing it opens the pop-up.
-- **Pop-up** in the style of Paseo's usage panel: one card per provider with the live account's windows (used or remaining, reset time) and a pin on each window and on Codex credits to choose what the sidebar summary shows (per device). Below, the provider's other accounts in one line each, with a check and a Use button.
-- **Full page and workspace panel** with the same cards plus adding accounts (the + in the pop-up opens it): from the workspace panel, a Paseo terminal runs the official sign-in (`agy`, or `codex login`, optionally with device code) in an isolated home.
+- **Sidebar summary** in the style of Paseo's usage row: each provider's icon with the live account's pinned quota values, colored when a window runs low.
+- **AI accounts window**: pressing the summary opens a window floating over the page, like Paseo's usage window. Every saved account takes one line (alias, plan, email, compact quota values; the live account first and expanded). Expand an account for each window's bar and reset time, check it again, or switch to it after an inline confirmation. On the live account, a pin beside each window (and Codex credits) chooses what the sidebar summary shows, per device. Add account shows the official sign-in command to run in a terminal.
 - **Replaces Paseo's built-in usage** by default: it turns the daemon's "Check usage" off through Paseo's config API once, when the plugin first runs. Paseo's own Usage row in the sidebar is a per-device choice that plugins cannot change; if it is still shown, turn off Usage settings > Show in sidebar. Turning the plugin setting off restores Check usage.
 
 ## Settings

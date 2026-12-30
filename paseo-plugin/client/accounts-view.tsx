@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { usePaseo, useRpc, useSettings, useTranslation, useWorkspaceLayout } from "@getpaseo/plugin/client";
-import { Icon, Modal, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { Icon, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -15,7 +15,6 @@ import {
   useAccountRpc,
   type Account,
   type AiswProvider,
-  type AiswWindow,
   type CachedUsage,
   type Snapshot,
 } from "../shared/contracts";
@@ -40,11 +39,25 @@ export function useSnapshot(idleMs = 15000) {
   });
 }
 
+function relTime(iso: string, now: number): string {
+  const ms = Date.parse(iso) - now;
+  if (!Number.isFinite(ms)) return iso;
+  const m = Math.round(Math.abs(ms) / 60000);
+  const text = m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
+  return ms >= 0 ? text : `${text} ago`;
+}
+
 export type Display = "used" | "remaining";
 
 export function useDisplay(): Display {
   const settings = useSettings(aiswSettings);
   return settings.status === "ready" ? settings.values.display : "used";
+}
+
+/** Formats a remaining percent in the chosen display mode. */
+export function fmtPct(remaining: number | undefined | null, display: Display): string {
+  if (remaining == null) return "-";
+  return `${Math.round(display === "used" ? 100 - remaining : remaining)}%`;
 }
 
 /** Sidebar pins of this device: null = not chosen yet (everything shown). */
@@ -54,36 +67,14 @@ export function usePins() {
   const isPinned = (key: string) => pins == null || pins.includes(key);
   const toggle = (key: string, allKeys: string[]) => {
     if (settings.status !== "ready") return;
-    // First choice: start from "everything shown" so one tap unpins just that window.
+    // First choice starts from "everything shown", so one tap unpins just that item.
     const base = pins ?? allKeys;
     const next = base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
     void settings.save({ ...settings.values, pins: next }, settings.revision);
   };
-  return { pins, isPinned, toggle };
+  return { isPinned, toggle };
 }
-
-/** Formats a remaining percent in the chosen display mode. */
-export function fmtPct(remaining: number | undefined | null, display: Display): string {
-  if (remaining == null) return "-";
-  return `${Math.round(display === "used" ? 100 - remaining : remaining)}%`;
-}
-
-function relTime(iso: string, now: number): string {
-  const ms = Date.parse(iso) - now;
-  if (!Number.isFinite(ms)) return iso;
-  const m = Math.round(Math.abs(ms) / 60000);
-  const text = m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
-  return ms >= 0 ? text : `${text} ago`;
-}
-
-function clock(iso: string, now: number): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return d.getTime() - now > 20 * 3600_000
-    ? `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}, ${time}`
-    : time;
-}
+type Pins = ReturnType<typeof usePins> & { allKeys: string[] };
 
 function useStyles(theme: PluginTheme, compact: boolean) {
   return useMemo(() => {
@@ -91,29 +82,44 @@ function useStyles(theme: PluginTheme, compact: boolean) {
     return {
       c,
       screen: { flex: 1, backgroundColor: c.surface0 },
-      content: { padding: compact ? 14 : 20, gap: 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
+      content: { padding: compact ? 8 : 20, gap: compact ? 8 : 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
-      card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 14, gap: 12 },
-      h1: { color: c.foreground, fontSize: 16, fontWeight: "600" as const },
+      section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, overflow: "hidden" as const },
+      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingHorizontal: 10, paddingVertical: 7 },
+      card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12, gap: 10 },
+      h1: { color: c.foreground, fontSize: 18, fontWeight: "600" as const },
       h2: { color: c.foreground, fontSize: 14, fontWeight: "600" as const },
-      label: { color: c.foreground, fontSize: 13, fontWeight: "500" as const },
       name: { color: c.foreground, fontSize: 13, fontWeight: "600" as const },
       text: { color: c.foreground, fontSize: 13 },
-      small: { color: c.foreground, fontSize: 12 },
+      small: { color: c.foreground, fontSize: 11 },
       muted: { color: c.foregroundMuted, fontSize: 12 },
       tiny: { color: c.foregroundMuted, fontSize: 11 },
       danger: { color: c.statusDanger, fontSize: 12 },
       warn: { color: c.statusWarning, fontSize: 12 },
-      sub: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, letterSpacing: 0.3 },
-      other: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingVertical: 5 },
+      account: (live: boolean) => ({
+        borderTopColor: c.border,
+        borderTopWidth: 1,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        gap: 3,
+        backgroundColor: live ? c.surface2 : "transparent",
+      }),
+      confirm: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, padding: 8, borderRadius: 8, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1 },
       dot: (live: boolean) => ({ width: 7, height: 7, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
-      plan: { backgroundColor: c.surface2, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
+      badge: { backgroundColor: c.accent, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
+      badgeText: { color: c.accentForeground, fontSize: 10, fontWeight: "600" as const },
+      plan: { borderColor: c.border, borderWidth: 1, borderRadius: 5, paddingHorizontal: 5 },
       button: { backgroundColor: c.accent, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
       buttonText: { color: c.accentForeground, fontSize: 12, fontWeight: "500" as const },
       ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
       ghostText: { color: c.foreground, fontSize: 12 },
-      iconButton: { padding: 4, borderRadius: 6 },
-      bar: { height: 5, borderRadius: 3, backgroundColor: c.surface2, overflow: "hidden" as const },
+      bar: (w: number | "flex") => ({
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: c.border,
+        overflow: "hidden" as const,
+        ...(w === "flex" ? { flex: 1 } : { width: w }),
+      }),
       input: {
         color: c.foreground,
         borderColor: c.border,
@@ -133,7 +139,6 @@ function useStyles(theme: PluginTheme, compact: boolean) {
         paddingVertical: 4,
       }),
       chipText: (active: boolean) => ({ color: active ? c.accentForeground : c.foreground, fontSize: 12 }),
-      /** Bar/number color from the remaining percent, like Paseo's usage tones. */
       tone: (remaining: number | undefined | null) =>
         remaining == null ? c.foregroundMuted : remaining <= 10 ? c.statusDanger : remaining <= 30 ? c.statusWarning : c.statusSuccess,
     };
@@ -155,87 +160,76 @@ function Button({ s, label, onPress, ghost, disabled }: { s: Styles; label: stri
   );
 }
 
-function IconButton({ s, name, label, onPress, disabled, color }: { s: Styles; name: string; label: string; onPress(): void; disabled?: boolean; color?: string }) {
+function Bar({ s, pct, tonePct, width }: { s: Styles; pct: number | undefined; tonePct?: number; width: number | "flex" }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[s.iconButton, disabled ? { opacity: 0.4 } : null]}>
-      <Icon name={name} size={15} color={color ?? s.c.foregroundMuted} />
-    </Pressable>
+    <View style={s.bar(width)}>
+      <View style={{ width: `${Math.max(0, Math.min(100, pct ?? 0))}%`, height: 5, backgroundColor: s.tone(tonePct ?? pct) }} />
+    </View>
+  );
+}
+
+/** Inline quota values for one account row: "G5h 2%  Gwk 6%  C5h 24%  Cwk 21%". */
+function QuotaInline({ s, a, entry, display }: { s: Styles; a: Account; entry: CachedUsage; display: Display }) {
+  return (
+    <View style={[s.row, { gap: 7, flexShrink: 0 }]}>
+      {sortWindows(entry.result.windows ?? []).map((w) => (
+        <View key={`${w.group}/${w.label}`} style={[s.row, { gap: 2 }]}>
+          <Text style={s.tiny}>{windowShort(a.provider, w)}</Text>
+          <Text style={[s.small, { color: s.tone(w.remaining_percent), fontVariant: ["tabular-nums"] }]}>
+            {fmtPct(w.remaining_percent, display)}
+          </Text>
+        </View>
+      ))}
+    </View>
   );
 }
 
 function PinButton({ s, t, pinned, onPress }: { s: Styles; t: T; pinned: boolean; onPress(): void }) {
   return (
-    <IconButton s={s} name="Pin" label={pinned ? t("unpin") : t("pin")} onPress={onPress} color={pinned ? s.c.foreground : s.c.border} />
+    <Pressable accessibilityRole="button" accessibilityLabel={pinned ? t("unpin") : t("pin")} onPress={onPress} style={{ padding: 2 }}>
+      <Icon name="Pin" size={13} color={pinned ? s.c.foreground : s.c.border} />
+    </Pressable>
   );
 }
 
-/** One quota window in the style of Paseo's usage panel. */
-function WindowRow({ s, t, provider, w, display, now, pin }: {
+function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }: {
   s: Styles;
   t: T;
-  provider: AiswProvider;
-  w: AiswWindow;
   display: Display;
-  now: number;
-  pin?: { pinned: boolean; onToggle(): void };
-}) {
-  const pct = w.remaining_percent;
-  const shown = display === "used" && pct != null ? 100 - pct : pct;
-  return (
-    <View style={{ gap: 4 }}>
-      <View style={s.row}>
-        <Text style={[s.label, { flex: 1 }]} numberOfLines={1}>
-          {windowLong(provider, w)}
-        </Text>
-        <Text style={[s.small, { fontVariant: ["tabular-nums"] }]}>
-          {pct == null ? "-" : t(display === "used" ? "used" : "remaining", { pct: fmtPct(pct, display) })}
-        </Text>
-        {pin ? <PinButton s={s} t={t} pinned={pin.pinned} onPress={pin.onToggle} /> : null}
-      </View>
-      <View style={[s.bar, pin ? { marginRight: 27 } : null]}>
-        <View style={{ width: `${Math.max(0, Math.min(100, shown ?? 0))}%`, height: 5, backgroundColor: s.tone(pct) }} />
-      </View>
-      {w.resets_at ? (
-        <Text style={s.tiny}>
-          {t("resetsIn", { time: relTime(w.resets_at, now) })} · {clock(w.resets_at, now)}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function Windows({ s, t, a, entry, display, now, pins }: {
-  s: Styles;
-  t: T;
   a: Account;
   entry: CachedUsage | undefined;
-  display: Display;
   now: number;
-  /** Present for the live account: pin toggles for the sidebar summary. */
-  pins?: ReturnType<typeof usePins> & { allKeys: string[] };
+  onCheck(): void;
+  checking: boolean;
+  /** Live account only: pins choose what the sidebar summary shows. */
+  pins?: Pins;
 }) {
-  const windows = sortWindows(entry?.result.windows ?? []);
   const credits = creditsOf(entry?.result.notes);
   return (
-    <View style={{ gap: 12 }}>
-      {windows.map((w) => {
+    <View style={{ gap: 5, paddingTop: 4, paddingLeft: 15 }}>
+      {sortWindows(entry?.result.windows ?? []).map((w) => {
         const key = pinKey(a.provider, w);
         return (
-          <WindowRow
-            key={key}
-            s={s}
-            t={t}
-            provider={a.provider}
-            w={w}
-            display={display}
-            now={now}
-            pin={pins ? { pinned: pins.isPinned(key), onToggle: () => pins.toggle(key, pins.allKeys) } : undefined}
-          />
+          <View key={key} style={s.row}>
+            <Text style={[s.muted, { width: 150 }]} numberOfLines={1}>
+              {windowLong(a.provider, w)}
+            </Text>
+            <Bar s={s} pct={display === "used" && w.remaining_percent != null ? 100 - w.remaining_percent : w.remaining_percent} tonePct={w.remaining_percent} width="flex" />
+            <Text style={[s.small, { width: 70, textAlign: "right" }]}>
+              {w.remaining_percent == null
+                ? "-"
+                : t(display === "used" ? "used" : "remaining", { pct: fmtPct(w.remaining_percent, display) })}
+            </Text>
+            <Text style={[s.tiny, { width: 96 }]} numberOfLines={1}>
+              {w.resets_at ? t("resetsIn", { time: relTime(w.resets_at, now) }) : ""}
+            </Text>
+            {pins ? <PinButton s={s} t={t} pinned={pins.isPinned(key)} onPress={() => pins.toggle(key, pins.allKeys)} /> : null}
+          </View>
         );
       })}
       {credits != null ? (
         <View style={s.row}>
-          <Text style={[s.label, { flex: 1 }]}>{t("credits")}</Text>
+          <Text style={[s.muted, { flex: 1 }]}>{t("credits")}</Text>
           <Text style={s.small}>{t("creditsLeft", { n: credits.toLocaleString(undefined, { maximumFractionDigits: 2 }) })}</Text>
           {pins ? <PinButton s={s} t={t} pinned={pins.isPinned(CREDITS_PIN)} onPress={() => pins.toggle(CREDITS_PIN, pins.allKeys)} /> : null}
         </View>
@@ -247,182 +241,98 @@ function Windows({ s, t, a, entry, display, now, pins }: {
             {n}
           </Text>
         ))}
+      <View style={[s.row, { justifyContent: "space-between" }]}>
+        <Text style={s.tiny}>{entry ? t("lastChecked", { when: relTime(entry.fetchedAt, now) }) : t("neverChecked")}</Text>
+        <Button s={s} ghost label={t("checkOne")} onPress={onCheck} disabled={checking} />
+      </View>
     </View>
   );
 }
 
-/** Compact line for a non-live account; expands to its windows. */
-function OtherAccount({ s, t, a, entry, display, now, checking, switching, onUse, onCheck }: {
+function AccountRow(props: {
   s: Styles;
   t: T;
   a: Account;
   entry?: CachedUsage;
-  display: Display;
   now: number;
-  checking: boolean;
+  display: Display;
   switching: boolean;
+  checking: boolean;
+  pins?: Pins;
   onUse(): void;
   onCheck(): void;
 }) {
-  const [open, setOpen] = useState(false);
-  const windows = sortWindows(entry?.result.windows ?? []);
+  const { s, t, a, entry, now, display, switching, checking, onUse } = props;
+  const [open, setOpen] = useState(a.active);
+  const [confirming, setConfirming] = useState(false);
+  const hasQuota = !!entry && !entry.result.error && (entry.result.windows ?? []).length > 0;
   return (
-    <View>
-      <View style={s.other}>
+    <View style={s.account(a.active)}>
+      <View style={s.row}>
         <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flex: 1, minWidth: 0 }]}>
-          <View style={s.dot(false)} />
-          <Text style={s.name}>{a.name}</Text>
+          <View style={s.dot(a.active)} />
+          <Text style={s.name} numberOfLines={1}>
+            {a.name}
+          </Text>
+          {a.plan ? (
+            <View style={s.plan}>
+              <Text style={s.tiny}>{a.plan}</Text>
+            </View>
+          ) : null}
           <Text style={[s.tiny, { flex: 1, minWidth: 0 }]} numberOfLines={1}>
             {a.email ?? ""}
           </Text>
           {checking ? <Text style={s.tiny}>…</Text> : null}
-          {entry?.result.error ? <Icon name="TriangleAlert" size={13} color={s.c.statusDanger} /> : null}
-          {!entry?.result.error
-            ? windows.map((w) => (
-                <View key={pinKey(a.provider, w)} style={[s.row, { gap: 2 }]}>
-                  <Text style={s.tiny}>{windowShort(a.provider, w)}</Text>
-                  <Text style={[s.tiny, { color: s.tone(w.remaining_percent), fontVariant: ["tabular-nums"] }]}>
-                    {fmtPct(w.remaining_percent, display)}
-                  </Text>
-                </View>
-              ))
-            : null}
+          {hasQuota ? <QuotaInline s={s} a={a} entry={entry!} display={display} /> : null}
+          {!entry && !checking ? <Text style={s.tiny}>—</Text> : null}
         </Pressable>
-        <IconButton s={s} name="RefreshCw" label={t("checkAccount", { name: a.name })} onPress={onCheck} disabled={checking} />
-        <Button s={s} ghost label={t("use")} onPress={onUse} disabled={switching} />
-      </View>
-      {open ? (
-        <View style={{ paddingLeft: 15, paddingBottom: 6, gap: 8 }}>
-          {entry?.result.error ? <Text style={s.danger}>{entry.result.error}</Text> : null}
-          {entry ? (
-            <Windows s={s} t={t} a={a} entry={entry} display={display} now={now} />
-          ) : (
-            <Text style={s.tiny}>{t("neverChecked")}</Text>
-          )}
-          {entry ? <Text style={s.tiny}>{t("lastChecked", { when: relTime(entry.fetchedAt, now) })}</Text> : null}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-/** One provider: the live account in Paseo's usage style, the other accounts below. */
-function ProviderCard({ s, t, provider, data, display, now, pending, switching, onUse, onCheck }: {
-  s: Styles;
-  t: T;
-  provider: AiswProvider;
-  data: Snapshot | undefined;
-  display: Display;
-  now: number;
-  pending: Set<string>;
-  switching: boolean;
-  onUse(a: Account): void;
-  onCheck(a: Account): void;
-}) {
-  const pins = usePins();
-  const accounts = (data?.accounts ?? []).filter((a) => a.provider === provider).sort((x, y) => x.name.localeCompare(y.name));
-  const live = accounts.find((a) => a.active);
-  const others = accounts.filter((a) => !a.active);
-  const liveEntry = live ? data?.usage[targetKey(live)] : undefined;
-  const allKeys = AISW_PROVIDERS.flatMap((p) => {
-    const l = data?.accounts.find((a) => a.provider === p && a.active);
-    const e = l ? data?.usage[targetKey(l)] : undefined;
-    return [...(e?.result.windows ?? []).map((w) => pinKey(p, w)), ...(creditsOf(e?.result.notes) != null ? [CREDITS_PIN] : [])];
-  });
-  if (data && accounts.length === 0) return null;
-  return (
-    <View style={s.card}>
-      <View style={s.row}>
-        <ProviderIcon provider={PASEO_PROVIDER[provider]} size={16} />
-        <Text style={s.h2}>{PROVIDER_TITLE[provider]}</Text>
-        {live ? <Text style={s.name}>· {live.name}</Text> : null}
-        {live?.plan ? (
-          <View style={s.plan}>
-            <Text style={s.tiny}>{live.plan}</Text>
+        {a.active ? (
+          <View style={s.badge}>
+            <Text style={s.badgeText}>{t("live")}</Text>
           </View>
-        ) : null}
-        <View style={{ flex: 1 }} />
-        {live ? (
-          <IconButton s={s} name="RefreshCw" label={t("checkAccount", { name: live.name })} onPress={() => onCheck(live)} disabled={pending.has(targetKey(live))} />
-        ) : null}
+        ) : (
+          <Button s={s} label={t("use")} onPress={() => setConfirming(true)} disabled={switching || confirming} ghost />
+        )}
       </View>
-      {live ? (
-        <>
-          {liveEntry?.result.error ? <Text style={s.danger}>{liveEntry.result.error}</Text> : null}
-          {liveEntry ? (
-            <Windows s={s} t={t} a={live} entry={liveEntry} display={display} now={now} pins={{ ...pins, allKeys }} />
-          ) : (
-            <Text style={s.tiny}>{pending.has(targetKey(live)) ? "…" : t("neverChecked")}</Text>
-          )}
-          <Text style={s.tiny}>
-            {live.email ?? ""}
-            {liveEntry ? ` · ${t("lastChecked", { when: relTime(liveEntry.fetchedAt, now) })}` : ""}
+      {entry?.result.error ? (
+        <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 15 }}>
+          <Text style={s.danger} numberOfLines={open ? undefined : 1}>
+            {entry.result.error}
           </Text>
-        </>
-      ) : (
-        <Text style={s.muted}>{t("noLive")}</Text>
-      )}
-      {others.length ? (
-        <View style={{ gap: 2, borderTopColor: s.c.border, borderTopWidth: 1, paddingTop: 8 }}>
-          <Text style={s.sub}>{t("otherAccounts")}</Text>
-          {others.map((a) => (
-            <OtherAccount
-              key={a.name}
-              s={s}
-              t={t}
-              a={a}
-              entry={data?.usage[targetKey(a)]}
-              display={display}
-              now={now}
-              checking={pending.has(targetKey(a))}
-              switching={switching}
-              onUse={() => onUse(a)}
-              onCheck={() => onCheck(a)}
-            />
-          ))}
+        </Pressable>
+      ) : null}
+      {confirming ? (
+        <View style={[s.confirm, { marginLeft: 15 }]}>
+          <Text style={[s.small, { flex: 1 }]}>{t("switchBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
+          <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
+          <Button
+            s={s}
+            label={t("switchConfirm")}
+            onPress={() => {
+              setConfirming(false);
+              onUse();
+            }}
+          />
         </View>
+      ) : null}
+      {open ? (
+        <QuotaDetails
+          s={s}
+          t={t}
+          a={a}
+          entry={entry}
+          now={now}
+          display={display}
+          onCheck={props.onCheck}
+          checking={checking}
+          pins={a.active ? props.pins : undefined}
+        />
       ) : null}
     </View>
   );
 }
 
-function TerminalAdd({ workspaceId, aiswPath, provider, name, extra, s, label, onDone }: {
-  workspaceId: string;
-  aiswPath: string;
-  provider: AiswProvider;
-  name: string;
-  extra: string[];
-  s: Styles;
-  label: string;
-  onDone(): void;
-}) {
-  const paseo = usePaseo();
-  const layout = useWorkspaceLayout(workspaceId);
-  const toast = useToast();
-  return (
-    <Button
-      s={s}
-      label={label}
-      disabled={!name}
-      onPress={async () => {
-        try {
-          const term = await paseo.terminals.create({
-            workspaceId,
-            name: `aisw add ${provider}/${name}`,
-            command: aiswPath,
-            args: [provider, "add", name, ...extra],
-          });
-          layout.open({ panelId: "paseo/terminal", params: { terminalId: term.id } });
-          onDone();
-        } catch (e) {
-          toast.error((e as Error).message);
-        }
-      }}
-    />
-  );
-}
-
-function AddAccount({ s, t, snapshot, workspaceId }: { s: Styles; t: T; snapshot: Snapshot | undefined; workspaceId?: string }) {
+function AddAccount({ s, t, snapshot }: { s: Styles; t: T; snapshot: Snapshot | undefined }) {
   const settings = useSettings(aiswSettings);
   const toast = useToast();
   const [provider, setProvider] = useState<AiswProvider>("agy");
@@ -435,7 +345,6 @@ function AddAccount({ s, t, snapshot, workspaceId }: { s: Styles; t: T; snapshot
   const command = [aiswPath, provider, "add", name || "<name>", ...extra].join(" ");
   return (
     <View style={s.card}>
-      <Text style={s.h2}>{t("addTitle")}</Text>
       <Text style={s.muted}>{t("addHint")}</Text>
       <View style={[s.row, { flexWrap: "wrap" }]}>
         {AISW_PROVIDERS.map((p) => (
@@ -464,20 +373,7 @@ function AddAccount({ s, t, snapshot, workspaceId }: { s: Styles; t: T; snapshot
           <Text style={s.text}>{t("deviceAuth")}</Text>
         </Pressable>
       ) : null}
-      {workspaceId ? (
-        <View style={s.row}>
-          <TerminalAdd
-            workspaceId={workspaceId}
-            aiswPath={aiswPath}
-            provider={provider}
-            name={valid ? name : ""}
-            extra={extra}
-            s={s}
-            label={t("openTerminal")}
-            onDone={() => setName("")}
-          />
-        </View>
-      ) : (
+      {(
         <View style={{ gap: 6 }}>
           <Text style={s.muted}>{t("runInTerminal")}</Text>
           <View style={s.row}>
@@ -501,25 +397,19 @@ function AddAccount({ s, t, snapshot, workspaceId }: { s: Styles; t: T; snapshot
 export interface AccountsViewProps {
   theme: PluginTheme;
   layout: { compact: boolean };
-  workspaceId?: string;
-  /** "popover": the sidebar pop-up, styled like Paseo's usage panel. */
-  variant?: "page" | "popover";
-  /** Subtitle under the title (the host name in the pop-up). */
-  subtitle?: string;
-  onClose?(): void;
-  /** Opens the page with the add-account form (pop-up only). */
-  onAddAccount?(): void;
 }
 
-export function AccountsView({ theme, layout, workspaceId, variant = "page", subtitle, onClose, onAddAccount }: AccountsViewProps) {
+/** The AI accounts list, shown inside the floating window opened from the sidebar summary. */
+export function AccountsView({ theme, layout }: AccountsViewProps) {
   const { t } = useTranslation(messages);
-  const popover = variant === "popover";
-  const s = useStyles(theme, layout.compact || popover);
+  const s = useStyles(theme, true);
+  const pinsApi = usePins();
   const toast = useToast();
   const qc = useQueryClient();
   const refreshCall = useRpc(refreshUsageRpc);
   const useCall = useRpc(useAccountRpc);
-  const [confirm, setConfirm] = useState<Account | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState(false);
 
   const snap = useSnapshot();
   const display = useDisplay();
@@ -541,23 +431,25 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", sub
   const pending = new Set([...(data?.refreshQueue ?? []), ...(data?.refreshing ? [data.refreshing] : [])]);
   const busy = pending.size > 0;
   const warnings = (data?.checks ?? []).flatMap((c) => c.warnings.map((w) => `${c.provider}: ${w}`));
+  const allKeys = AISW_PROVIDERS.flatMap((p) => {
+    const live = data?.accounts.find((a) => a.provider === p && a.active);
+    const e = live ? data?.usage[targetKey(live)] : undefined;
+    return [...(e?.result.windows ?? []).map((w) => pinKey(p, w)), ...(creditsOf(e?.result.notes) != null ? [CREDITS_PIN] : [])];
+  });
+  const pins: Pins = { ...pinsApi, allKeys };
 
   return (
-    <ScrollView style={[s.screen, popover ? { maxHeight: 640 } : null]} contentContainerStyle={s.content}>
-      <View style={s.row}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.h1}>{t("title")}</Text>
-          {subtitle ? <Text style={s.tiny}>{subtitle}</Text> : null}
+    <ScrollView style={{ maxHeight: 640 }} contentContainerStyle={s.content}>
+      <View style={[s.row, { justifyContent: "flex-end", flexWrap: "wrap" }]}>
+        <View style={s.row}>
           {busy ? (
             <Text style={s.tiny} numberOfLines={1}>
               {data?.refreshing ? t("refreshing", { target: data.refreshing }) : ""}
               {data && data.refreshQueue.length ? ` · ${t("queued", { count: data.refreshQueue.length })}` : ""}
             </Text>
           ) : null}
+          <Button s={s} label={t("refreshAll")} onPress={() => refresh.mutate(undefined)} disabled={busy || refresh.isPending} />
         </View>
-        <IconButton s={s} name="RefreshCw" label={t("refreshAll")} onPress={() => refresh.mutate(undefined)} disabled={busy || refresh.isPending} />
-        {popover && onAddAccount ? <IconButton s={s} name="Plus" label={t("addAccount")} onPress={onAddAccount} /> : null}
-        {popover && onClose ? <IconButton s={s} name="X" label={t("close")} onPress={onClose} /> : null}
       </View>
 
       {data?.error ? (
@@ -578,48 +470,50 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", sub
         </View>
       ) : null}
 
-      {AISW_PROVIDERS.map((p) => (
-        <ProviderCard
-          key={p}
-          s={s}
-          t={t}
-          provider={p}
-          data={data}
-          display={display}
-          now={now}
-          pending={pending}
-          switching={switchTo.isPending}
-          onUse={setConfirm}
-          onCheck={(a) => refresh.mutate([{ provider: a.provider, name: a.name }])}
-        />
-      ))}
-      {data && data.accounts.length === 0 && !data.error ? <Text style={s.muted}>{t("noAccounts", { provider: "agy|codex" })}</Text> : null}
-
-      {popover ? null : (
-        <>
-          <AddAccount s={s} t={t} snapshot={data} workspaceId={workspaceId} />
-          <Text style={s.tiny}>{t("safety")}</Text>
-        </>
-      )}
-
-      <Modal title={t("switchTitle")} open={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
-        <Modal.Content>
-          <Text style={s.text}>
-            {confirm ? t("switchBody", { name: confirm.name, provider: PROVIDER_TITLE[confirm.provider] }) : ""}
-          </Text>
-          <View style={[s.row, { justifyContent: "flex-end" }]}>
-            <Button s={s} ghost label={t("cancel")} onPress={() => setConfirm(null)} />
-            <Button
-              s={s}
-              label={t("switchConfirm")}
-              onPress={() => {
-                if (confirm) switchTo.mutate(confirm);
-                setConfirm(null);
-              }}
-            />
+      {AISW_PROVIDERS.map((p) => {
+        const accounts = (data?.accounts ?? [])
+          .filter((a) => a.provider === p)
+          .sort((x, y) => Number(y.active) - Number(x.active) || x.name.localeCompare(y.name));
+        const isCollapsed = collapsed[p] ?? false;
+        return (
+          <View key={p} style={s.section}>
+            <Pressable accessibilityRole="button" onPress={() => setCollapsed({ ...collapsed, [p]: !isCollapsed })} style={s.sectionHead}>
+              <ProviderIcon provider={PASEO_PROVIDER[p]} size={15} />
+              <Text style={s.h2}>{PROVIDER_TITLE[p]}</Text>
+              <Text style={s.tiny}>{accounts.length}</Text>
+              <View style={{ flex: 1 }} />
+              <Text style={s.tiny}>{isCollapsed ? "▸" : "▾"}</Text>
+            </Pressable>
+            {!isCollapsed && accounts.length === 0 && data ? (
+              <Text style={[s.muted, { paddingHorizontal: 12, paddingBottom: 10 }]}>{t("noAccounts", { provider: p })}</Text>
+            ) : null}
+            {!isCollapsed
+              ? accounts.map((a) => (
+                  <AccountRow
+                    key={a.name}
+                    s={s}
+                    t={t}
+                    a={a}
+                    entry={data?.usage[targetKey(a)]}
+                    now={now}
+                    display={display}
+                    switching={switchTo.isPending}
+                    checking={pending.has(targetKey(a))}
+                    pins={pins}
+                    onUse={() => switchTo.mutate(a)}
+                    onCheck={() => refresh.mutate([{ provider: a.provider, name: a.name }])}
+                  />
+                ))
+              : null}
           </View>
-        </Modal.Content>
-      </Modal>
+        );
+      })}
+
+      <View style={s.row}>
+        <Button s={s} ghost label={`${adding ? "−" : "+"} ${t("addAccount")}`} onPress={() => setAdding(!adding)} />
+      </View>
+      {adding ? <AddAccount s={s} t={t} snapshot={data} /> : null}
+      <Text style={s.tiny}>{t("safety")}</Text>
     </ScrollView>
   );
 }

@@ -1,8 +1,8 @@
-import type { PluginClientContext, PluginPopoverProps, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Modal, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { AccountsView, fmtPct, useDisplay, usePins, useSnapshot } from "./client/accounts-view";
 import { messages } from "./client/i18n";
@@ -17,31 +17,12 @@ function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-function QuickView({ theme, layout, host, close, openScreen }: PluginPopoverProps) {
-  return (
-    <Providers>
-      <View style={{ width: layout.compact ? undefined : 480, maxWidth: "100%" }}>
-        <AccountsView
-          theme={theme}
-          layout={layout}
-          variant="popover"
-          subtitle={host.label}
-          onClose={close}
-          onAddAccount={() => {
-            close();
-            openScreen({ screenId: "accounts" });
-          }}
-        />
-      </View>
-    </Providers>
-  );
-}
-
 /**
  * Sidebar footer summary in the style of Paseo's usage row: per provider, its icon and the live
- * account's pinned quota values. Pressing it opens the AI accounts pop-up.
+ * account's pinned quota values. Pressing it opens the AI accounts window floating over the page.
  */
-function SidebarSummaryInner({ theme, openPopover }: PluginSidebarItemProps) {
+function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
+  const [windowOpen, setWindowOpen] = useState(false);
   const { t } = useTranslation(messages);
   const snap = useSnapshot(60_000);
   const display = useDisplay();
@@ -59,11 +40,25 @@ function SidebarSummaryInner({ theme, openPopover }: PluginSidebarItemProps) {
     if (credits != null && isPinned(CREDITS_PIN)) values.push({ key: CREDITS_PIN, text: compactNumber(credits), remaining: undefined });
     return values.length ? [{ provider: p, values }] : [];
   });
-  const open = () => openPopover(QuickView);
-  if (groups.length === 0) return <SidebarRow icon={ICON} label={t("title")} onPress={open} />;
+  const open = () => setWindowOpen(true);
+  const floating = (
+    <Modal title={t("title")} open={windowOpen} onOpenChange={setWindowOpen}>
+      <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0 }}>
+        <AccountsView theme={theme} layout={layout} />
+      </Modal.Content>
+    </Modal>
+  );
+  if (groups.length === 0)
+    return (
+      <>
+        <SidebarRow icon={ICON} label={t("title")} onPress={open} />
+        {floating}
+      </>
+    );
   const tone = (r: number | undefined) =>
     r == null ? c.foregroundMuted : r <= 10 ? c.statusDanger : r <= 30 ? c.statusWarning : c.foregroundMuted;
   return (
+    <>
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={t("title")}
@@ -81,6 +76,8 @@ function SidebarSummaryInner({ theme, openPopover }: PluginSidebarItemProps) {
         </View>
       ))}
     </Pressable>
+    {floating}
+    </>
   );
 }
 
@@ -148,26 +145,7 @@ function SettingsView({ theme }: PluginSurfaceProps) {
 export default function contribute(client: PluginClientContext) {
   const title = messages.message("title");
   const cleanups = [
-    client.addScreen({
-      id: "accounts",
-      title,
-      Component: (props) => (
-        <Providers>
-          <AccountsView theme={props.theme} layout={props.layout} />
-        </Providers>
-      ),
-    }),
     client.addSidebarFooterItem({ id: "usage", title, Component: SidebarSummary }),
-    client.addWorkspacePanel({
-      id: "accounts",
-      title,
-      icon: ICON,
-      Component: (props) => (
-        <Providers>
-          <AccountsView theme={props.theme} layout={props.layout} workspaceId={props.workspaceId} />
-        </Providers>
-      ),
-    }),
     client.addSettingsScreen({ id: "settings", title: messages.message("settingsTitle"), icon: ICON, Component: SettingsView }),
   ];
   return () => {
