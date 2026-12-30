@@ -49,3 +49,31 @@ export function windowLong(provider: AiswProvider, w: AiswWindow): string {
   const p = period(w.label);
   return isPlainCodex(provider, w) ? p.label : `${groupName(w.group)} · ${p.label}`;
 }
+
+/** Stable id of a window across accounts of one provider, used for sidebar pins. */
+export function pinKey(provider: AiswProvider, w: AiswWindow): string {
+  return `${provider}:${windowShort(provider, w)}`;
+}
+
+export const CREDITS_PIN = "codex:credits";
+
+/** Codex credit balance from aisw notes ("credits balance: 21756.80"), if any. */
+export function creditsOf(notes: readonly string[] | null | undefined): number | null {
+  for (const n of notes ?? []) {
+    const m = /^credits balance:\s*([\d.]+)/i.exec(n);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/** Window order inside a provider: by model group, shortest window first. */
+export function sortWindows<W extends AiswWindow>(windows: readonly W[]): W[] {
+  return [...windows].sort((x, y) => x.group.localeCompare(y.group) || (period(x.label).seconds ?? 0) - (period(y.label).seconds ?? 0));
+}
+
+export function compactNumber(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`;
+  return String(Math.round(n * 100) / 100);
+}

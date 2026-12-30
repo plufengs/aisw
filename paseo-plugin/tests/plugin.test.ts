@@ -203,3 +203,19 @@ test("native usage takeover switches Check usage only on transitions", async () 
   const broken = { get: async () => { throw new Error("no access"); }, patch: async () => {} };
   assert.deepEqual(await new NativeUsageTakeover(marker).sync(broken, true), { replaced: false, error: "no access" });
 });
+
+test("pin keys, window order, credits and compact numbers", async () => {
+  const { pinKey, sortWindows, creditsOf, compactNumber, CREDITS_PIN } = await import("../shared/format");
+  const ws = [
+    { group: "Gemini Models", label: "Weekly Limit Remaining" },
+    { group: "Claude and GPT models", label: "Five Hour Limit Remaining" },
+    { group: "Gemini Models", label: "Five Hour Limit Remaining" },
+    { group: "Claude and GPT models", label: "Weekly Limit Remaining" },
+  ];
+  assert.deepEqual(sortWindows(ws).map((w) => pinKey("agy", w)), ["agy:C5h", "agy:Cwk", "agy:G5h", "agy:Gwk"]);
+  assert.equal(pinKey("codex", { group: "Codex", label: "Weekly limit remaining" }), "codex:wk");
+  assert.equal(creditsOf(["x", "credits balance: 21756.80"]), 21756.8);
+  assert.equal(creditsOf(["credits: unlimited"]), null);
+  assert.deepEqual([compactNumber(21756.8), compactNumber(1500), compactNumber(12.345)], ["22k", "1.5k", "12.35"]);
+  assert.equal(CREDITS_PIN, "codex:credits");
+});

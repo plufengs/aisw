@@ -4,10 +4,10 @@ import { ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsS
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { AccountsView, fmtPct, useDisplay, useSnapshot } from "./client/accounts-view";
+import { AccountsView, fmtPct, useDisplay, usePins, useSnapshot } from "./client/accounts-view";
 import { messages } from "./client/i18n";
 import { AISW_PROVIDERS, PASEO_PROVIDER, targetKey } from "./shared/contracts";
-import { period } from "./shared/format";
+import { CREDITS_PIN, compactNumber, creditsOf, pinKey, sortWindows } from "./shared/format";
 import { aiswSettings } from "./shared/settings";
 
 const ICON = "KeyRound";
@@ -17,15 +17,17 @@ function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-function QuickView({ theme, layout, close, openScreen }: PluginPopoverProps) {
+function QuickView({ theme, layout, host, close, openScreen }: PluginPopoverProps) {
   return (
     <Providers>
-      <View style={{ width: layout.compact ? undefined : 460, maxWidth: "100%" }}>
+      <View style={{ width: layout.compact ? undefined : 480, maxWidth: "100%" }}>
         <AccountsView
           theme={theme}
           layout={layout}
           variant="popover"
-          onOpenPage={() => {
+          subtitle={host.label}
+          onClose={close}
+          onAddAccount={() => {
             close();
             openScreen({ screenId: "accounts" });
           }}
@@ -37,23 +39,25 @@ function QuickView({ theme, layout, close, openScreen }: PluginPopoverProps) {
 
 /**
  * Sidebar footer summary in the style of Paseo's usage row: per provider, its icon and the live
- * account's quota values. Pressing it opens the AI accounts quick view.
+ * account's pinned quota values. Pressing it opens the AI accounts pop-up.
  */
 function SidebarSummaryInner({ theme, openPopover }: PluginSidebarItemProps) {
   const { t } = useTranslation(messages);
   const snap = useSnapshot(60_000);
   const display = useDisplay();
+  const { isPinned } = usePins();
   const c = theme.colors;
   const data = snap.data;
   const groups = AISW_PROVIDERS.flatMap((p) => {
     const live = data?.accounts.find((a) => a.provider === p && a.active);
-    const windows = live ? (data?.usage[targetKey(live)]?.result.windows ?? []) : [];
-    if (!live || windows.length === 0) return [];
-    // shortest window first within each model group, like the native summary
-    const sorted = [...windows].sort(
-      (x, y) => x.group.localeCompare(y.group) || (period(x.label).seconds ?? 0) - (period(y.label).seconds ?? 0),
-    );
-    return [{ provider: p, windows: sorted }];
+    const entry = live ? data?.usage[targetKey(live)] : undefined;
+    if (!live || !entry || entry.result.error) return [];
+    const values = sortWindows(entry.result.windows ?? [])
+      .filter((w) => isPinned(pinKey(p, w)))
+      .map((w) => ({ key: pinKey(p, w), text: fmtPct(w.remaining_percent, display), remaining: w.remaining_percent }));
+    const credits = creditsOf(entry.result.notes);
+    if (credits != null && isPinned(CREDITS_PIN)) values.push({ key: CREDITS_PIN, text: compactNumber(credits), remaining: undefined });
+    return values.length ? [{ provider: p, values }] : [];
   });
   const open = () => openPopover(QuickView);
   if (groups.length === 0) return <SidebarRow icon={ICON} label={t("title")} onPress={open} />;
@@ -69,9 +73,9 @@ function SidebarSummaryInner({ theme, openPopover }: PluginSidebarItemProps) {
       {groups.map((g) => (
         <View key={g.provider} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <ProviderIcon provider={PASEO_PROVIDER[g.provider]} size={14} color={c.foregroundMuted} />
-          {g.windows.map((w) => (
-            <Text key={`${w.group}/${w.label}`} style={{ color: tone(w.remaining_percent), fontSize: 12, fontVariant: ["tabular-nums"] }}>
-              {fmtPct(w.remaining_percent, display)}
+          {g.values.map((v) => (
+            <Text key={v.key} style={{ color: tone(v.remaining), fontSize: 12, fontVariant: ["tabular-nums"] }}>
+              {v.text}
             </Text>
           ))}
         </View>
