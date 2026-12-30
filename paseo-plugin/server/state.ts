@@ -102,6 +102,22 @@ export class AiswState {
     }
   }
 
+  /**
+   * Queue live accounts whose reading is missing or older than maxAgeMs (failures included, so a
+   * failing account is retried at the same slow pace). Like the official CLIs' own periodic quota
+   * refresh, this only ever touches the accounts in use.
+   */
+  autoRefreshLive(accounts: Account[], maxAgeMs: number): string[] {
+    const queued: string[] = [];
+    for (const a of accounts) {
+      if (!a.active) continue;
+      const hit = this.usage.get(targetKey(a));
+      if (hit && Date.now() - Date.parse(hit.fetchedAt) < maxAgeMs) continue;
+      if (this.enqueue({ provider: a.provider, name: a.name })) queued.push(targetKey(a));
+    }
+    return queued;
+  }
+
   /** Queue checks for targets (default: every saved account). Returns the queued keys. */
   async refresh(targets?: Target[]): Promise<string[]> {
     const list = targets ?? (await this.listAccounts()).map((a) => ({ provider: a.provider, name: a.name }));

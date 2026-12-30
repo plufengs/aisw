@@ -164,3 +164,42 @@ test("AiswCli surfaces aisw JSON errors and missing binaries", async () => {
   const list = await new AiswCli(async () => ok).list();
   assert.equal(list[0]?.email, "w@x.y");
 });
+
+test("live accounts are auto-checked only when their reading is stale", async () => {
+  const f = fakeCli();
+  const st = new AiswState(f.cli);
+  const accounts: Account[] = [
+    { provider: "agy", name: "a", active: true },
+    { provider: "codex", name: "b", active: false },
+  ];
+  assert.deepEqual(st.autoRefreshLive(accounts, 600_000), ["agy/a"]);
+  await st.fetchNow({ provider: "agy", name: "a" });
+  assert.deepEqual(st.autoRefreshLive(accounts, 600_000), [], "fresh reading is reused");
+  assert.deepEqual(st.autoRefreshLive(accounts, 0), ["agy/a"], "stale reading is re-checked");
+});
+
+test("native usage takeover switches Check usage only on transitions", async () => {
+  const { NativeUsageTakeover } = await import("../server/takeover");
+  const marker = join(mkdtempSync(join(tmpdir(), "aisw-takeover-")), "d", "marker.json");
+  let enabled = true;
+  const patches: boolean[] = [];
+  const config = {
+    get: async () => ({ config: { usage: { enabled } } }),
+    patch: async (c: { usage: { enabled: boolean } }) => {
+      enabled = c.usage.enabled;
+      patches.push(enabled);
+    },
+  };
+  const tk = new NativeUsageTakeover(marker);
+  assert.deepEqual(await tk.sync(config, true), { replaced: true });
+  assert.equal(enabled, false);
+  enabled = true; // user turns Check usage back on in Paseo: respected
+  await tk.sync(config, true);
+  assert.equal(enabled, true);
+  await tk.sync(config, false); // setting off: restore previous (true)
+  assert.equal(enabled, true);
+  assert.ok(!existsSync(marker));
+  assert.deepEqual(patches, [false, true]);
+  const broken = { get: async () => { throw new Error("no access"); }, patch: async () => {} };
+  assert.deepEqual(await new NativeUsageTakeover(marker).sync(broken, true), { replaced: false, error: "no access" });
+});

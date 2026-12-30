@@ -63,6 +63,8 @@ export const snapshotSchema = z.object({
   /** "<provider>/<name>" currently being queried, null when idle. */
   refreshing: z.string().nullable(),
   refreshQueue: z.array(z.string()),
+  /** Whether aisw has taken over from Paseo's built-in usage ("Check usage" off). */
+  nativeUsage: z.object({ replaced: z.boolean(), error: z.string().optional() }).optional(),
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 

@@ -43,6 +43,15 @@ const en = {
   showInUsagePanel: "Show saved accounts in Paseo's usage panel",
   showInUsagePanelHint: "Off by default. Paseo's own usage sources already show the live logins; this panel is the full view.",
   lowQuota: "{{pct}} left on the live account",
+  used: "{{pct}} used",
+  replaceNative: "Replace Paseo's usage",
+  replaceNativeHint: "Turns Paseo's \"Check usage\" off and shows the AI accounts summary in the sidebar instead. Turning this off restores Paseo's usage.",
+  autoCheckLive: "Check live accounts automatically",
+  autoCheckLiveHint: "Every 10 minutes while Paseo is open, through the official CLI. Other accounts are checked only when you ask.",
+  displayAs: "Show quota as",
+  displayUsed: "Used",
+  displayRemaining: "Remaining",
+  nativeHint: "Paseo's own Usage row may still be shown in the sidebar: hide it with Usage settings > Show in sidebar.",
 };
 
 export const messages = defineTranslations({
@@ -91,6 +100,15 @@ export const messages = defineTranslations({
       showInUsagePanel: "在 Paseo 额度面板中显示已保存的账号",
       showInUsagePanelHint: "默认关闭。Paseo 自带的额度来源已经显示当前登录，完整信息看这个面板。",
       lowQuota: "当前账号仅剩 {{pct}}",
+      used: "已用 {{pct}}",
+      replaceNative: "替代 Paseo 自带额度",
+      replaceNativeHint: "关闭 Paseo 的“Check usage”，在侧边栏改为显示 AI 账号摘要。关闭此项会恢复 Paseo 自带额度。",
+      autoCheckLive: "自动查询当前账号",
+      autoCheckLiveHint: "Paseo 打开期间每 10 分钟通过官方 CLI 查询一次；其他账号只在你手动查询时才查。",
+      displayAs: "额度显示为",
+      displayUsed: "已用",
+      displayRemaining: "剩余",
+      nativeHint: "侧边栏里如果还显示 Paseo 自带的 Usage 行，可在 Usage 设置中关闭“Show in sidebar”。",
     },
   },
 });

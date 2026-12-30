@@ -2,10 +2,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { AISW_PROVIDERS, PASEO_PROVIDER, PROVIDER_TITLE, refreshUsageRpc, snapshotRpc, targetSchema, useAccountRpc } from "./shared/contracts";
-import { aiswSettings } from "./shared/settings";
+import { DEFAULT_SETTINGS, aiswSettings } from "./shared/settings";
 import { AiswCli } from "./server/cli";
 import { discoverAccounts, toUsageReport } from "./server/report";
 import { AiswState } from "./server/state";
+import { NativeUsageTakeover, type ConfigApi } from "./server/takeover";
+
+const LIVE_MAX_AGE_MS = 10 * 60_000;
 
 /** This plugin's files, under the daemon home beside other plugins' data. */
 function dataDir(): string {
@@ -16,18 +19,34 @@ export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(aiswSettings);
   const values = async () => {
     const s = await settings.read();
-    return s.status === "ready" ? s.values : { aiswPath: "aisw", showInUsagePanel: false };
+    return s.status === "ready" ? s.values : DEFAULT_SETTINGS;
   };
   const cli = new AiswCli(async () => (await values()).aiswPath.trim() || "aisw");
   const state = new AiswState(cli, join(dataDir(), "usage-cache.json"));
+  const takeover = new NativeUsageTakeover(join(dataDir(), "native-usage-replaced.json"));
 
-  server.handle(snapshotRpc, () => state.snapshot());
+  server.handle(snapshotRpc, async (_input, ctx) => {
+    const v = await values();
+    const [snap, nativeUsage] = await Promise.all([
+      state.snapshot(),
+      takeover.sync(ctx.paseo.config as unknown as ConfigApi, v.replaceNativeUsage),
+    ]);
+    if (v.autoCheckLive && !snap.error && state.autoRefreshLive(snap.accounts, LIVE_MAX_AGE_MS).length) {
+      return { ...(await state.snapshot()), nativeUsage };
+    }
+    return { ...snap, nativeUsage };
+  });
   server.handle(refreshUsageRpc, async ({ targets }) => ({ queued: await state.refresh(targets) }));
-  server.handle(useAccountRpc, async (target) => ({ account: await state.use(target) }));
+  server.handle(useAccountRpc, async (target) => {
+    const account = await state.use(target);
+    // The new live account gets a fresh reading right away (it is the one in use now).
+    state.autoRefreshLive([account], LIVE_MAX_AGE_MS);
+    return { account };
+  });
 
-  // Optional: list saved accounts that are not live in Paseo's built-in usage panel (Paseo's own
-  // sources already show the live logins). Off by default; the AI accounts panel is the full view.
-  // Each check runs the vendor's own CLI, so refreshes are manual, as the SDK recommends.
+  // Optional: list saved accounts that are not live in Paseo's built-in usage panel. Off by
+  // default; the AI accounts panel is the full view. Each check runs the vendor's own CLI, so
+  // refreshes are manual, as the SDK recommends.
   for (const provider of AISW_PROVIDERS) {
     server.registerUsageSource({
       id: `aisw-${provider}`,

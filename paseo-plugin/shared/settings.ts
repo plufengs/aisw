@@ -9,9 +9,20 @@ export const aiswSettings = defineSettings({
     /** aisw executable on the daemon host; a bare name is resolved on the daemon's PATH. */
     aiswPath: z.string().default("aisw"),
     /**
+     * Use aisw instead of Paseo's built-in usage: turns the daemon's "Check usage" off once (and
+     * back on when this is turned off). The AI accounts summary then takes its place in the sidebar.
+     */
+    replaceNativeUsage: z.boolean().default(true),
+    /** Check live accounts automatically when their reading is older than 10 minutes. */
+    autoCheckLive: z.boolean().default(true),
+    /** Show quota as used (like Paseo's usage panel) or remaining. */
+    display: z.enum(["used", "remaining"]).default("used"),
+    /**
      * Also list saved (non-live) accounts in Paseo's built-in usage panel. Off by default: the
-     * AI accounts panel is the full view, and Paseo's own sources already show the live logins.
+     * AI accounts panel is the full view.
      */
     showInUsagePanel: z.boolean().default(false),
   }),
 });
+export type AiswSettingsValues = z.output<typeof aiswSettings.schema>;
+export const DEFAULT_SETTINGS: AiswSettingsValues = aiswSettings.schema.parse({});

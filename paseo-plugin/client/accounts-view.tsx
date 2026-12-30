@@ -39,19 +39,6 @@ export function useSnapshot(idleMs = 15000) {
   });
 }
 
-/** Lowest remaining percent over the live accounts' last readings. */
-export function liveMinRemaining(d: Snapshot | undefined): number | null {
-  if (!d) return null;
-  let min: number | null = null;
-  for (const a of d.accounts) {
-    if (!a.active) continue;
-    for (const w of d.usage[targetKey(a)]?.result.windows ?? []) {
-      if (w.remaining_percent != null) min = min == null ? w.remaining_percent : Math.min(min, w.remaining_percent);
-    }
-  }
-  return min;
-}
-
 function relTime(iso: string, now: number): string {
   const ms = Date.parse(iso) - now;
   if (!Number.isFinite(ms)) return iso;
@@ -60,16 +47,29 @@ function relTime(iso: string, now: number): string {
   return ms >= 0 ? text : `${text} ago`;
 }
 
+export type Display = "used" | "remaining";
+
+export function useDisplay(): Display {
+  const settings = useSettings(aiswSettings);
+  return settings.status === "ready" ? settings.values.display : "used";
+}
+
+/** Formats a remaining percent in the chosen display mode. */
+export function fmtPct(remaining: number | undefined | null, display: Display): string {
+  if (remaining == null) return "-";
+  return `${Math.round(display === "used" ? 100 - remaining : remaining)}%`;
+}
+
 function useStyles(theme: PluginTheme, compact: boolean) {
   return useMemo(() => {
     const c = theme.colors;
     return {
       c,
       screen: { flex: 1, backgroundColor: c.surface0 },
-      content: { padding: compact ? 10 : 20, gap: 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
+      content: { padding: compact ? 8 : 20, gap: compact ? 8 : 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
       section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, overflow: "hidden" as const },
-      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingHorizontal: 12, paddingVertical: 9 },
+      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingHorizontal: 10, paddingVertical: 7 },
       card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12, gap: 10 },
       h1: { color: c.foreground, fontSize: 18, fontWeight: "600" as const },
       h2: { color: c.foreground, fontSize: 14, fontWeight: "600" as const },
@@ -83,9 +83,9 @@ function useStyles(theme: PluginTheme, compact: boolean) {
       account: (live: boolean) => ({
         borderTopColor: c.border,
         borderTopWidth: 1,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        gap: 5,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        gap: 3,
         backgroundColor: live ? c.surface2 : "transparent",
       }),
       dot: (live: boolean) => ({ width: 7, height: 7, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
@@ -94,7 +94,7 @@ function useStyles(theme: PluginTheme, compact: boolean) {
       plan: { borderColor: c.border, borderWidth: 1, borderRadius: 5, paddingHorizontal: 5 },
       button: { backgroundColor: c.accent, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
       buttonText: { color: c.accentForeground, fontSize: 12, fontWeight: "500" as const },
-      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
+      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
       ghostText: { color: c.foreground, fontSize: 12 },
       bar: (w: number | "flex") => ({
         height: 5,
@@ -151,16 +151,15 @@ function Bar({ s, pct, width }: { s: Styles; pct: number | undefined; width: num
   );
 }
 
-/** One line of compact quota chips: "G5h ▮ 98%  Gwk ▮ 94% ...". */
-function QuotaChips({ s, a, entry }: { s: Styles; a: Account; entry: CachedUsage }) {
+/** Inline quota values for one account row: "G5h 2%  Gwk 6%  C5h 24%  Cwk 21%". */
+function QuotaInline({ s, a, entry, display }: { s: Styles; a: Account; entry: CachedUsage; display: Display }) {
   return (
-    <View style={[s.row, { flexWrap: "wrap", columnGap: 12, rowGap: 3 }]}>
+    <View style={[s.row, { gap: 7, flexShrink: 0 }]}>
       {(entry.result.windows ?? []).map((w) => (
-        <View key={`${w.group}/${w.label}`} style={[s.row, { gap: 4 }]}>
+        <View key={`${w.group}/${w.label}`} style={[s.row, { gap: 2 }]}>
           <Text style={s.tiny}>{windowShort(a.provider, w)}</Text>
-          <Bar s={s} pct={w.remaining_percent} width={28} />
-          <Text style={[s.small, { color: s.tone(w.remaining_percent) }]}>
-            {w.remaining_percent == null ? "-" : `${Math.round(w.remaining_percent)}%`}
+          <Text style={[s.small, { color: s.tone(w.remaining_percent), fontVariant: ["tabular-nums"] }]}>
+            {fmtPct(w.remaining_percent, display)}
           </Text>
         </View>
       ))}
@@ -168,9 +167,10 @@ function QuotaChips({ s, a, entry }: { s: Styles; a: Account; entry: CachedUsage
   );
 }
 
-function QuotaDetails({ s, t, a, entry, now, onCheck, checking }: {
+function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display }: {
   s: Styles;
   t: T;
+  display: Display;
   a: Account;
   entry: CachedUsage | undefined;
   now: number;
@@ -185,8 +185,10 @@ function QuotaDetails({ s, t, a, entry, now, onCheck, checking }: {
             {windowLong(a.provider, w)}
           </Text>
           <Bar s={s} pct={w.remaining_percent} width="flex" />
-          <Text style={[s.small, { width: 64, textAlign: "right" }]}>
-            {w.remaining_percent == null ? "-" : t("remaining", { pct: `${Math.round(w.remaining_percent)}%` })}
+          <Text style={[s.small, { width: 70, textAlign: "right" }]}>
+            {w.remaining_percent == null
+              ? "-"
+              : t(display === "used" ? "used" : "remaining", { pct: fmtPct(w.remaining_percent, display) })}
           </Text>
           <Text style={[s.tiny, { width: 96 }]} numberOfLines={1}>
             {w.resets_at ? t("resetsIn", { time: relTime(w.resets_at, now) }) : ""}
@@ -212,47 +214,53 @@ function AccountRow(props: {
   a: Account;
   entry?: CachedUsage;
   now: number;
+  display: Display;
   switching: boolean;
   checking: boolean;
   onUse(): void;
   onCheck(): void;
 }) {
-  const { s, t, a, entry, now, switching, checking, onUse } = props;
+  const { s, t, a, entry, now, display, switching, checking, onUse } = props;
   const [open, setOpen] = useState(false);
+  const hasQuota = !!entry && !entry.result.error && (entry.result.windows ?? []).length > 0;
   return (
     <View style={s.account(a.active)}>
-      <View style={[s.row, { justifyContent: "space-between" }]}>
-        <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flexShrink: 1, flexGrow: 1 }]}>
+      <View style={s.row}>
+        <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flex: 1, minWidth: 0 }]}>
           <View style={s.dot(a.active)} />
-          <Text style={s.name}>{a.name}</Text>
-          {a.active ? (
-            <View style={s.badge}>
-              <Text style={s.badgeText}>{t("live")}</Text>
-            </View>
-          ) : null}
-          <Text style={[s.muted, { flexShrink: 1 }]} numberOfLines={1}>
-            {a.email ?? ""}
+          <Text style={s.name} numberOfLines={1}>
+            {a.name}
           </Text>
           {a.plan ? (
             <View style={s.plan}>
               <Text style={s.tiny}>{a.plan}</Text>
             </View>
           ) : null}
+          <Text style={[s.tiny, { flex: 1, minWidth: 0 }]} numberOfLines={1}>
+            {a.email ?? ""}
+          </Text>
           {checking ? <Text style={s.tiny}>…</Text> : null}
-          <Text style={s.tiny}>{open ? "▾" : "▸"}</Text>
+          {hasQuota ? <QuotaInline s={s} a={a} entry={entry!} display={display} /> : null}
+          {!entry && !checking ? <Text style={s.tiny}>—</Text> : null}
         </Pressable>
-        {a.active ? null : <Button s={s} label={t("use")} onPress={onUse} disabled={switching} ghost />}
+        {a.active ? (
+          <View style={s.badge}>
+            <Text style={s.badgeText}>{t("live")}</Text>
+          </View>
+        ) : (
+          <Button s={s} label={t("use")} onPress={onUse} disabled={switching} ghost />
+        )}
       </View>
-      <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 15, gap: 3 }}>
-        {entry?.result.error ? (
+      {entry?.result.error ? (
+        <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 15 }}>
           <Text style={s.danger} numberOfLines={open ? undefined : 1}>
             {entry.result.error}
           </Text>
-        ) : null}
-        {entry && !open ? <QuotaChips s={s} a={a} entry={entry} /> : null}
-        {!entry && !open ? <Text style={s.tiny}>{t("neverChecked")}</Text> : null}
-      </Pressable>
-      {open ? <QuotaDetails s={s} t={t} a={a} entry={entry} now={now} onCheck={props.onCheck} checking={checking} /> : null}
+        </Pressable>
+      ) : null}
+      {open ? (
+        <QuotaDetails s={s} t={t} a={a} entry={entry} now={now} display={display} onCheck={props.onCheck} checking={checking} />
+      ) : null}
     </View>
   );
 }
@@ -390,6 +398,7 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", onO
   const [adding, setAdding] = useState(false);
 
   const snap = useSnapshot();
+  const display = useDisplay();
   const refresh = useMutation({
     mutationFn: (targets?: { provider: AiswProvider; name: string }[]) => refreshCall(targets ? { targets } : {}),
     onSettled: () => qc.invalidateQueries({ queryKey: SNAPSHOT_KEY }),
@@ -410,9 +419,9 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", onO
   const warnings = (data?.checks ?? []).flatMap((c) => c.warnings.map((w) => `${c.provider}: ${w}`));
 
   return (
-    <ScrollView style={[s.screen, popover ? { maxHeight: 560 } : null]} contentContainerStyle={s.content}>
+    <ScrollView style={[s.screen, popover ? { maxHeight: 520 } : null]} contentContainerStyle={s.content}>
       <View style={[s.row, { justifyContent: "space-between", flexWrap: "wrap" }]}>
-        <Text style={s.h1}>{t("title")}</Text>
+        <Text style={popover ? s.h2 : s.h1}>{t("title")}</Text>
         <View style={s.row}>
           {busy ? (
             <Text style={s.tiny} numberOfLines={1}>
@@ -453,7 +462,7 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", onO
             <Pressable accessibilityRole="button" onPress={() => setCollapsed({ ...collapsed, [p]: !isCollapsed })} style={s.sectionHead}>
               <ProviderIcon provider={PASEO_PROVIDER[p]} size={15} />
               <Text style={s.h2}>{PROVIDER_TITLE[p]}</Text>
-              <Text style={s.tiny}>{t("accountsCount", { count: accounts.length })}</Text>
+              <Text style={s.tiny}>{accounts.length}</Text>
               <View style={{ flex: 1 }} />
               <Text style={s.tiny}>{isCollapsed ? "▸" : "▾"}</Text>
             </Pressable>
@@ -469,6 +478,7 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", onO
                     a={a}
                     entry={data?.usage[targetKey(a)]}
                     now={now}
+                    display={display}
                     switching={switchTo.isPending}
                     checking={pending.has(targetKey(a))}
                     onUse={() => setConfirm(a)}
@@ -488,7 +498,7 @@ export function AccountsView({ theme, layout, workspaceId, variant = "page", onO
           {adding ? <AddAccount s={s} t={t} snapshot={data} workspaceId={workspaceId} /> : null}
         </>
       )}
-      <Text style={s.tiny}>{t("safety")}</Text>
+      {popover ? null : <Text style={s.tiny}>{t("safety")}</Text>}
 
       <Modal title={t("switchTitle")} open={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
         <Modal.Content>
