@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -220,12 +220,22 @@ test("pin keys, window order, credits and compact numbers", async () => {
   assert.equal(CREDITS_PIN, "codex:credits");
 });
 
-test("sign-in output parsing", async () => {
-  const { parseLoginOutput } = await import("../server/login");
+test("sign-in output parsing, callback URLs and default names", async () => {
+  const { parseLoginOutput, callbackUrl, suggestName } = await import("../server/login");
   const agy = "Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?x=1&y=2\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n";
-  assert.deepEqual(parseLoginOutput("agy", agy), { url: "https://accounts.google.com/o/oauth2/auth?x=1&y=2", needsCode: true });
-  const codex = "1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
-  assert.deepEqual(parseLoginOutput("codex", codex), { url: "https://auth.openai.com/codex/device", code: "AB12-CD34E", needsCode: false });
+  assert.deepEqual(parseLoginOutput("agy-google", agy), { url: "https://accounts.google.com/o/oauth2/auth?x=1&y=2", needsCode: true, needsCallback: false });
+  const dev = "1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
+  assert.deepEqual(parseLoginOutput("codex-device", dev), { url: "https://auth.openai.com/codex/device", code: "AB12-CD34E", needsCode: false, needsCallback: false });
+  const web = "Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.openai.com/oauth/authorize?a=1\n";
+  assert.deepEqual(parseLoginOutput("codex-chatgpt", web), { url: "https://auth.openai.com/oauth/authorize?a=1", needsCode: false, needsCallback: true });
+  assert.ok(callbackUrl(" http://localhost:1455/auth/callback?code=x&state=y "));
+  assert.ok(callbackUrl("http://127.0.0.1:1455/auth/callback?code=x"));
+  for (const bad of ["https://localhost:1455/auth/callback", "http://evil.com:1455/auth/callback", "http://localhost:8080/auth/callback", "http://localhost:1455/other", "nope"])
+    assert.equal(callbackUrl(bad), null, bad);
+  assert.equal(suggestName("ZobBoat@gmail.com", "unified", new Set()), "zobboat");
+  assert.equal(suggestName("ray@x.com", "chatgpt", new Set(["ray", "ray-2"])), "ray-3");
+  assert.equal(suggestName(undefined, "apikey", new Set()), "apikey");
+  assert.equal(suggestName("_x+y@z.com", undefined, new Set()), "x-y");
 });
 
 async function until<T>(fn: () => T, ok: (v: T) => boolean, ms = 5000): Promise<T> {
@@ -238,41 +248,81 @@ async function until<T>(fn: () => T, ok: (v: T) => boolean, ms = 5000): Promise<
   }
 }
 
-test("sign-in sessions: agy code submission, success and cancel", async () => {
-  const { LoginManager } = await import("../server/login");
+function fakeAisw(): string {
   const dir = mkdtempSync(join(tmpdir(), "aisw-login-"));
   const bin = join(dir, "aisw");
-  // Fake aisw: checks the official login args, prints the agy prompt, saves on a code, sleeps on "slow".
+  // $1 provider, $2 add, $3 temp name, $4 --, $5.. official login args
   writeFileSync(
     bin,
     `#!/bin/sh
-[ "$1 $2 $3 $4 $5 $6" = "agy add $3 -- acp --login" ] || { echo "aisw: bad args $*" >&2; exit 2; }
-if [ "$3" = slow ]; then trap 'echo "aisw: no login saved (agy exited: signal)" >&2; exit 1' TERM; while :; do sleep 0.1; done; fi
-echo "Open this link in a browser to log in with Google:"
-echo "  https://accounts.google.com/o/oauth2/auth?a=1"
-echo "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"
-read code
-[ "$code" = "4/abc" ] && echo "added agy/$3 (x@y.z) [unified]" && exit 0
+case "$1 $5 $6" in
+"agy acp --login")
+  echo "Open this link in a browser to log in with Google:"
+  echo "  https://accounts.google.com/o/oauth2/auth?a=1"
+  echo "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"
+  read code; [ "$code" = "4/abc" ] && echo "added agy/$3 (x@y.z) [unified]" && exit 0 ;;
+"codex --with-api-key ")
+  read key; [ "$key" = "sk-test" ] && echo "added codex/$3 (-) [apikey]" && exit 0 ;;
+"codex  ")
+  echo "Starting local login server on http://localhost:1455."
+  echo "https://auth.openai.com/oauth/authorize?a=1"
+  trap 'echo "aisw: no login saved (codex exited: signal)" >&2; exit 1' TERM
+  while [ ! -f "$0.done" ]; do sleep 0.05; done; echo "added codex/$3 (r@x.y) [chatgpt]"; exit 0 ;;
+esac
 echo "aisw: no login saved" >&2; exit 1
 `,
   );
   chmodSync(bin, 0o755);
-  const added: string[] = [];
-  const lm = new LoginManager(async () => bin, (p, n) => added.push(`${p}/${n}`));
-  const s = await lm.start("agy", "new1");
-  const waiting = await until(() => lm.status(s.id), (v) => v.needsCode);
-  assert.equal(waiting.url, "https://accounts.google.com/o/oauth2/auth?a=1");
-  await assert.rejects(lm.start("agy", "other"), /in progress/);
-  lm.input(s.id, "  4/abc \n");
-  const done = await until(() => lm.status(s.id), (v) => v.status !== "running");
-  assert.equal(done.status, "succeeded");
-  assert.deepEqual(added, ["agy/new1"]);
+  return bin;
+}
 
-  const slow = await lm.start("agy", "slow");
-  await new Promise((r) => setTimeout(r, 200));
-  lm.cancel(slow.id);
-  const cancelled = await until(() => lm.status(slow.id), (v) => v.status !== "running");
-  assert.equal(cancelled.status, "cancelled");
-  assert.deepEqual(added, ["agy/new1"]);
+test("sign-in sessions: agy code, codex API key, codex callback, cancel, naming", async () => {
+  const { LoginManager } = await import("../server/login");
+  const bin = fakeAisw();
+  const saved: string[] = [];
+  const fetched: string[] = [];
+  const lm = new LoginManager(
+    async () => bin,
+    async (p, temp) => {
+      assert.match(temp, /^new-[0-9a-f]{6}$/);
+      saved.push(p);
+      return p === "agy" ? { name: "zob", duplicateOf: "old" } : { name: "ray" };
+    },
+    async (url) => {
+      fetched.push(url.href);
+      writeFileSync(`${bin}.done`, "");
+      return 200;
+    },
+  );
+  await assert.rejects(lm.start("agy-api-key"), /cannot manage/);
+
+  const a = await lm.start("agy-google");
+  await until(() => lm.status(a.id), (v) => v.needsCode);
+  await assert.rejects(lm.start("codex-device"), /in progress/);
+  await lm.input(a.id, "  4/abc \n");
+  const aDone = await until(() => lm.status(a.id), (v) => v.status === "succeeded");
+  assert.deepEqual([aDone.name, aDone.duplicateOf], ["zob", "old"]);
+  lm.renamed("agy", "zob", "zob2");
+  assert.equal(lm.status(a.id).name, "zob2");
+
+  const k = await lm.start("codex-api-key");
+  assert.equal(k.needsSecret, true);
+  const afterKey = await lm.input(k.id, "sk-test");
+  assert.ok(!afterKey.output.includes("sk-test"), "API key must not appear in the output");
+  assert.equal((await until(() => lm.status(k.id), (v) => v.status === "succeeded")).name, "ray");
+
+  const w = await lm.start("codex-chatgpt");
+  await until(() => lm.status(w.id), (v) => v.needsCallback);
+  await assert.rejects(lm.input(w.id, "http://example.com:1455/auth/callback?code=x"), /localhost:1455/);
+  await lm.input(w.id, "http://localhost:1455/auth/callback?code=x&state=y");
+  assert.deepEqual(fetched, ["http://localhost:1455/auth/callback?code=x&state=y"]);
+  assert.equal((await until(() => lm.status(w.id), (v) => v.status !== "running" && v.status !== "saving")).status, "succeeded");
+
+  rmSync(`${bin}.done`);
+  const c = await lm.start("codex-chatgpt");
+  await until(() => lm.status(c.id), (v) => v.needsCallback);
+  lm.cancel(c.id);
+  assert.equal((await until(() => lm.status(c.id), (v) => v.status !== "running")).status, "cancelled");
+  assert.deepEqual(saved, ["agy", "codex", "codex"]);
   lm.dispose();
 });

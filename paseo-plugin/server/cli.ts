@@ -64,6 +64,14 @@ export class AiswCli {
     return r;
   }
 
+  async rename(provider: Target["provider"], from: string, to: string): Promise<void> {
+    await this.run([provider, "rename", from, to]);
+  }
+
+  async remove(t: Target): Promise<void> {
+    await this.run([t.provider, "remove", t.name]);
+  }
+
   async use(t: Target): Promise<Account> {
     const out = z.object({ account: accountSchema }).parse(await this.run([t.provider, "use", t.name]));
     return out.account;

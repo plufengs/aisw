@@ -49,7 +49,12 @@
 `aisw <provider> add <name> -- <官方登录参数>` 会把参数原样交给官方 CLI，仍在隔离沙箱里运行。图形界面使用：
 
 - agy：`-- acp --login`。打印 Google 登录链接，然后从标准输入读取授权码（或跳转后的完整网址）。
-- codex：`-- --device-auth`。打印链接和一次性设备码，等待用户在浏览器里完成登录。
+- codex 设备码：`-- --device-auth`。打印链接和一次性设备码，等待用户在浏览器里完成登录。
+- codex 浏览器登录：不加参数（`codex login`）。codex 在 daemon 主机的 127.0.0.1:1455 起回调服务；浏览器不在该主机时，用户把跳转后的回调地址粘贴回来，插件只接受 `http://localhost|127.0.0.1:1455/auth/callback...`，在本机请求它，等同于本机浏览器完成跳转。
+- codex API key：`-- --with-api-key`，key 经标准输入传给 codex 后立即关闭输入，插件不保存。
+- agy 的 Gemini API key 与 Agent Platform 由环境变量 / gcloud 凭据提供，不写入 agy 的登录文件，aisw 无法保存和切换，界面中列出但不可选。
+
+插件以临时名 `new-xxxxxx` 运行 add，成功后按邮箱本地部分自动改名（重名加 `-2`），并提示是否与已保存账号重复。
 
 aisw 收到 SIGTERM 时会转发给官方 CLI，等它退出后再收集文件并删除沙箱，所以图形界面可以安全地取消登录。
 

@@ -2,24 +2,29 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import {
   ACCOUNT_NAME_RE,
   AISW_PROVIDERS,
   PASEO_PROVIDER,
   PROVIDER_TITLE,
+  LOGIN_METHODS,
+  UNSUPPORTED_METHODS,
   loginCancelRpc,
   loginInputRpc,
   loginStartRpc,
   loginStatusRpc,
   refreshUsageRpc,
+  removeRpc,
+  renameRpc,
   snapshotRpc,
   targetKey,
   useAccountRpc,
   type Account,
   type AiswProvider,
   type CachedUsage,
+  type LoginMethod,
   type LoginState,
   type Snapshot,
 } from "../shared/contracts";
@@ -105,6 +110,16 @@ function useStyles(theme: PluginTheme, compact: boolean) {
       danger: { color: c.statusDanger, fontSize: 13 },
       warn: { color: c.statusWarning, fontSize: 13 },
       mono: { ...mono, color: c.foreground, fontSize: 13 },
+      choice: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 10,
+        padding: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface0,
+      },
       codeBox: { backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
       bigCode: { ...mono, color: c.foreground, fontSize: 20, fontWeight: "600" as const, letterSpacing: 2 },
       account: (live: boolean) => ({
@@ -407,8 +422,14 @@ function CommandLine({ s, t, command }: { s: Styles; t: T; command: string }) {
   );
 }
 
-/** Sign-in driven from the window: the official CLI runs in an isolated home via aisw. */
-function AddAccount({ s, t, snapshot }: { s: Styles; t: T; snapshot: Snapshot | undefined }) {
+type MethodKey = `methods.${LoginMethod}` | `methods.${LoginMethod}-desc`;
+
+/**
+ * Add account, mirroring the official sign-in: choose the service, then one of its official sign-in
+ * options, finish it (link / code / key), and the account is named automatically (editable).
+ * Same as running `aisw <provider> add <name>` in a terminal.
+ */
+function AddAccount({ s, t, onDone }: { s: Styles; t: T; onDone(): void }) {
   const settings = useSettings(aiswSettings);
   const toast = useToast();
   const qc = useQueryClient();
@@ -416,32 +437,37 @@ function AddAccount({ s, t, snapshot }: { s: Styles; t: T; snapshot: Snapshot | 
   const status = useRpc(loginStatusRpc);
   const input = useRpc(loginInputRpc);
   const cancel = useRpc(loginCancelRpc);
-  const [provider, setProvider] = useState<AiswProvider>("agy");
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
+  const renameCall = useRpc(renameRpc);
+  const removeCall = useRpc(removeRpc);
+  const [provider, setProvider] = useState<AiswProvider | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [newName, setNewName] = useState("");
   const [details, setDetails] = useState(false);
+  const [showCli, setShowCli] = useState(false);
   const [busy, setBusy] = useState(false);
   const aiswPath = (settings.status === "ready" && settings.values.aiswPath.trim()) || "aisw";
-  const taken = snapshot?.accounts.some((a) => a.provider === provider && a.name === name) ?? false;
-  const valid = ACCOUNT_NAME_RE.test(name) && !taken;
+  const tm = (k: MethodKey) => t(k as never);
 
   const login = useQuery({
     queryKey: ["aisw", "login", sessionId],
     queryFn: () => status({ id: sessionId! }),
     enabled: !!sessionId,
-    refetchInterval: (q) => ((q.state.data as LoginState | undefined)?.status === "running" || !q.state.data ? 1500 : false),
+    refetchInterval: (q) => {
+      const d = q.state.data as LoginState | undefined;
+      return !d || d.status === "running" || d.status === "saving" ? 1200 : false;
+    },
   });
-  const st = login.data;
+  const st = sessionId ? login.data : undefined;
   const running = st?.status === "running";
   const lastStatus = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (st?.status === "succeeded" && lastStatus.current !== "succeeded") {
-      toast.show(t("added", { name: st.name }), { variant: "success" });
+      setNewName(st.name);
       void qc.invalidateQueries({ queryKey: SNAPSHOT_KEY });
     }
     lastStatus.current = st?.status;
-  }, [st?.status, st?.name, qc, t, toast]);
+  }, [st?.status, st?.name, qc]);
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -453,122 +479,238 @@ function AddAccount({ s, t, snapshot }: { s: Styles; t: T; snapshot: Snapshot | 
       setBusy(false);
     }
   };
-  const begin = () =>
+  const begin = (method: LoginMethod) =>
     run(async () => {
-      const r = await start({ provider, name });
+      const r = await start({ method });
+      setAnswer("");
       setDetails(false);
-      setCode("");
-      setSessionId(r.id);
       qc.setQueryData(["aisw", "login", r.id], r);
+      setSessionId(r.id);
     });
-  const reset = () => {
+  const submit = () => run(() => input({ id: st!.id, text: answer }).then(() => (setAnswer(""), login.refetch())));
+  const restart = () => {
     setSessionId(null);
-    setName("");
-    setCode("");
+    setAnswer("");
+  };
+  const finish = () => {
+    setSessionId(null);
+    setProvider(null);
+    onDone();
   };
 
-  return (
-    <View style={s.card}>
-      <Text style={s.h2}>{t("addTitle")}</Text>
-      {!st || st.status === "succeeded" ? (
-        <>
-          {st?.status === "succeeded" ? <Text style={[s.text, { color: s.c.statusSuccess }]}>{t("added", { name: st.name })}</Text> : null}
-          <View style={[s.row, { flexWrap: "wrap" }]}>
-            {AISW_PROVIDERS.map((p) => (
-              <Pressable key={p} accessibilityRole="button" onPress={() => setProvider(p)} style={s.chip(p === provider)}>
-                <View style={s.row}>
-                  <ProviderIcon provider={PASEO_PROVIDER[p]} size={14} color={p === provider ? s.c.accentForeground : s.c.foreground} />
-                  <Text style={s.chipText(p === provider)}>{PROVIDER_TITLE[p]}</Text>
-                </View>
-              </Pressable>
-            ))}
-            <TextInput
-              accessibilityLabel={t("accountName")}
-              value={name}
-              onChangeText={(v: string) => {
-                if (st) setSessionId(null);
-                setName(v.trim());
-              }}
-              placeholder={t("namePlaceholder")}
-              placeholderTextColor={s.c.foregroundMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={s.input}
-            />
-            <Button s={s} label={t("signIn")} onPress={begin} disabled={!valid || busy} />
-          </View>
-          {name && !valid ? <Text style={s.danger}>{taken ? t("nameTaken") : t("nameInvalid")}</Text> : null}
-          <Text style={s.muted}>{provider === "agy" ? t("signInHintAgy") : t("signInHintCodex")}</Text>
-        </>
-      ) : (
+  const copyButton = (label: string, value: string, done: string) => (
+    <Button s={s} ghost label={label} onPress={() => copyText(value).then(() => toast.show(done, { variant: "success" }))} />
+  );
+  const answerBox = (placeholder: string, secure = false) => (
+    <View style={[s.row, s.narrow ? { flexWrap: "wrap" } : null]}>
+      <TextInput
+        accessibilityLabel={placeholder}
+        value={answer}
+        onChangeText={setAnswer}
+        placeholder={placeholder}
+        placeholderTextColor={s.c.foregroundMuted}
+        secureTextEntry={secure}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={s.input}
+      />
+      <Button s={s} label={t("submit")} disabled={!answer.trim() || busy} onPress={submit} />
+    </View>
+  );
+
+  let body: ReactNode;
+  if (!st && !provider) {
+    body = (
+      <View style={{ gap: 10 }}>
+        <Text style={s.muted}>{t("chooseProvider")}</Text>
+        <View style={[s.row, { flexWrap: "wrap" }]}>
+          {AISW_PROVIDERS.map((p) => (
+            <Pressable key={p} accessibilityRole="button" onPress={() => setProvider(p)} style={[s.choice, { flexGrow: 1, flexBasis: 200 }]}>
+              <ProviderIcon provider={PASEO_PROVIDER[p]} size={22} />
+              <Text style={s.h2}>{PROVIDER_TITLE[p]}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    );
+  } else if (!st && provider) {
+    body = (
+      <View style={{ gap: 10 }}>
+        <View style={s.row}>
+          <ProviderIcon provider={PASEO_PROVIDER[provider]} size={16} />
+          <Text style={[s.name, { flex: 1 }]}>{t("chooseMethod")}</Text>
+          <Button s={s} ghost label={t("back")} onPress={() => setProvider(null)} />
+        </View>
+        {LOGIN_METHODS[provider].map((m) => {
+          const unsupported = UNSUPPORTED_METHODS.includes(m);
+          return (
+            <Pressable
+              key={m}
+              accessibilityRole="button"
+              disabled={unsupported || busy}
+              onPress={() => begin(m)}
+              style={[s.choice, { flexDirection: "column", alignItems: "flex-start", gap: 4 }, unsupported ? { opacity: 0.5 } : null]}
+            >
+              <View style={s.row}>
+                <Text style={s.name}>{tm(`methods.${m}`)}</Text>
+                {unsupported ? (
+                  <View style={s.plan}>
+                    <Text style={s.tiny}>{t("notSupported")}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text style={s.muted}>{tm(`methods.${m}-desc`)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  } else if (st) {
+    const head = (
+      <View style={s.row}>
+        <ProviderIcon provider={PASEO_PROVIDER[st.provider]} size={16} />
+        <Text style={[s.name, { flex: 1 }]}>{tm(`methods.${st.method}`)}</Text>
+        {running ? <Button s={s} ghost label={t("cancel")} onPress={() => run(() => cancel({ id: st.id }).then(() => login.refetch()))} disabled={busy} /> : null}
+      </View>
+    );
+    let step: ReactNode = null;
+    if (running) {
+      step = (
         <View style={{ gap: 10 }}>
-          <View style={s.row}>
-            <ProviderIcon provider={PASEO_PROVIDER[st.provider]} size={14} />
-            <Text style={s.name}>{st.name}</Text>
-            <View style={{ flex: 1 }} />
-            {running ? <Button s={s} ghost label={t("cancel")} onPress={() => run(() => cancel({ id: st.id }).then(() => login.refetch()))} disabled={busy} /> : null}
-          </View>
-          {running && !st.url ? <Text style={s.muted}>{t("starting")}</Text> : null}
+          {!st.url && !st.needsSecret ? <Text style={s.muted}>{t("starting")}</Text> : null}
           {st.url ? (
             <View style={[s.row, { flexWrap: "wrap" }]}>
-              <Button s={s} label={t("openLink")} onPress={() => void openExternalUrl(st.url!)} disabled={!running} />
-              <Button s={s} ghost label={t("copyLink")} onPress={() => copyText(st.url!).then(() => toast.show(t("linkCopied"), { variant: "success" }))} />
+              <Button s={s} label={t("openLink")} onPress={() => void openExternalUrl(st.url!)} />
+              {copyButton(t("copyLink"), st.url, t("linkCopied"))}
             </View>
           ) : null}
-          {st.code && running ? (
-            <View style={s.row}>
+          {st.code ? (
+            <View style={[s.row, { flexWrap: "wrap" }]}>
               <Text style={s.muted}>{t("oneTimeCode")}</Text>
               <Text selectable style={s.bigCode}>
                 {st.code}
               </Text>
-              <Button s={s} ghost label={t("copyCode")} onPress={() => copyText(st.code!).then(() => toast.show(t("codeCopied"), { variant: "success" }))} />
+              {copyButton(t("copyCode"), st.code, t("codeCopied"))}
             </View>
           ) : null}
-          {st.needsCode && running ? (
-            <View style={s.row}>
-              <TextInput
-                accessibilityLabel={t("pasteCode")}
-                value={code}
-                onChangeText={setCode}
-                placeholder={t("pasteCode")}
-                placeholderTextColor={s.c.foregroundMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={s.input}
-              />
-              <Button
-                s={s}
-                label={t("submit")}
-                disabled={!code.trim() || busy}
-                onPress={() => run(() => input({ id: st.id, text: code }).then(() => login.refetch()))}
-              />
+          {st.needsCode ? answerBox(t("pasteCode")) : null}
+          {st.needsCallback ? (
+            <View style={{ gap: 6 }}>
+              <Text style={s.muted}>{t("waitingBrowser")}</Text>
+              <Text style={s.tiny}>{t("callbackHint")}</Text>
+              {answerBox(t("callbackPlaceholder"))}
             </View>
           ) : null}
-          {running && st.provider === "codex" && st.code ? <Text style={s.muted}>{t("waitingBrowser")}</Text> : null}
-          {st.status === "failed" || st.status === "cancelled" ? (
-            <View style={[s.row, { flexWrap: "wrap" }]}>
-              <Text style={[s.danger, { flex: 1 }]}>{st.error}</Text>
-              <Button s={s} label={t("tryAgain")} onPress={reset} />
+          {st.method === "codex-device" && st.code ? <Text style={s.muted}>{t("waitingBrowser")}</Text> : null}
+          {st.needsSecret ? (
+            <View style={{ gap: 6 }}>
+              {answerBox(t("apiKey"), true)}
+              <Text style={s.tiny}>{t("apiKeyHint")}</Text>
             </View>
-          ) : null}
-          <Pressable accessibilityRole="button" onPress={() => setDetails(!details)}>
-            <Text style={s.tiny}>{details ? t("hideDetails") : t("showDetails")}</Text>
-          </Pressable>
-          {details ? (
-            <Text selectable style={[s.mono, s.codeBox]}>
-              {st.output.trim() || "…"}
-            </Text>
           ) : null}
         </View>
-      )}
+      );
+    } else if (st.status === "saving") {
+      step = <Text style={s.muted}>{t("saving")}</Text>;
+    } else if (st.status === "succeeded") {
+      const nameOk = ACCOUNT_NAME_RE.test(newName);
+      step = (
+        <View style={{ gap: 10 }}>
+          <View style={[s.row, s.narrow ? { flexWrap: "wrap" } : null]}>
+            <Icon name="CircleCheck" size={16} color={s.c.statusSuccess} />
+            <Text style={s.text}>{t("savedAs")}</Text>
+            <TextInput
+              accessibilityLabel={t("accountName")}
+              value={newName}
+              onChangeText={(v: string) => setNewName(v.trim())}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={s.input}
+            />
+            <Button
+              s={s}
+              ghost
+              label={t("rename")}
+              disabled={!nameOk || newName === st.name || busy}
+              onPress={() =>
+                run(async () => {
+                  await renameCall({ provider: st.provider, from: st.name, to: newName });
+                  toast.show(t("renamed", { name: newName }), { variant: "success" });
+                  await login.refetch();
+                  await qc.invalidateQueries({ queryKey: SNAPSHOT_KEY });
+                })
+              }
+            />
+          </View>
+          {newName && !nameOk ? <Text style={s.danger}>{t("nameInvalid")}</Text> : null}
+          {st.error ? <Text style={s.warn}>{st.error}</Text> : null}
+          {st.duplicateOf ? (
+            <View style={[s.row, { flexWrap: "wrap" }]}>
+              <Text style={[s.warn, { flex: 1 }]}>{t("duplicate", { name: st.duplicateOf })}</Text>
+              <Button
+                s={s}
+                ghost
+                label={t("discard")}
+                disabled={busy}
+                onPress={() =>
+                  run(async () => {
+                    await removeCall({ provider: st.provider, name: st.name });
+                    await qc.invalidateQueries({ queryKey: SNAPSHOT_KEY });
+                    finish();
+                  })
+                }
+              />
+            </View>
+          ) : null}
+          <View style={[s.row, { justifyContent: "flex-end" }]}>
+            <Button s={s} ghost label={t("addAnother")} onPress={() => (setSessionId(null), setProvider(null))} />
+            <Button s={s} label={t("done")} onPress={finish} />
+          </View>
+        </View>
+      );
+    } else {
+      step = (
+        <View style={[s.row, { flexWrap: "wrap" }]}>
+          <Text style={[s.danger, { flex: 1 }]}>{st.error}</Text>
+          <Button s={s} label={t("tryAgain")} onPress={restart} />
+        </View>
+      );
+    }
+    body = (
+      <View style={{ gap: 10 }}>
+        {head}
+        {step}
+        <Pressable accessibilityRole="button" onPress={() => setDetails(!details)}>
+          <Text style={s.tiny}>{details ? t("hideDetails") : t("showDetails")}</Text>
+        </Pressable>
+        {details ? (
+          <Text selectable style={[s.mono, s.codeBox]}>
+            {st.output.trim() || "…"}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View style={s.card}>
+      <Text style={s.h2}>{t("addTitle")}</Text>
+      {body}
       <View style={{ gap: 6, borderTopColor: s.c.border, borderTopWidth: 1, paddingTop: 10 }}>
-        <Text style={s.sub}>{t("cliTitle")}</Text>
-        <Text style={s.muted}>{t("cliInteractive")}</Text>
-        <CommandLine s={s} t={t} command={`${aiswPath} agy add <name>`} />
-        <Text style={s.muted}>{t("cliCodex")}</Text>
-        <CommandLine s={s} t={t} command={`${aiswPath} codex add <name>`} />
-        <CommandLine s={s} t={t} command={`${aiswPath} codex add <name> -- --device-auth`} />
-        <Text style={s.tiny}>{t("cliNote")}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setShowCli(!showCli)} style={s.row}>
+          <Text style={[s.sub, { flex: 1 }]}>{t("cliTitle")}</Text>
+          <Text style={s.tiny}>{showCli ? "▾" : "▸"}</Text>
+        </Pressable>
+        {showCli ? (
+          <>
+            <Text style={s.muted}>{t("cliInteractive")}</Text>
+            <CommandLine s={s} t={t} command={`${aiswPath} agy add <name>`} />
+            <Text style={s.muted}>{t("cliCodex")}</Text>
+            <CommandLine s={s} t={t} command={`${aiswPath} codex add <name>`} />
+            <CommandLine s={s} t={t} command={`${aiswPath} codex add <name> -- --device-auth`} />
+            <Text style={s.tiny}>{t("cliNote")}</Text>
+          </>
+        ) : null}
       </View>
     </View>
   );
@@ -693,7 +835,7 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
       <View style={s.row}>
         <Button s={s} ghost label={`${adding ? "−" : "+"} ${t("addAccount")}`} onPress={() => setAdding(!adding)} />
       </View>
-      {adding ? <AddAccount s={s} t={t} snapshot={data} /> : null}
+      {adding ? <AddAccount s={s} t={t} onDone={() => setAdding(false)} /> : null}
       <Text style={s.tiny}>{t("safety")}</Text>
     </ScrollView>
   );

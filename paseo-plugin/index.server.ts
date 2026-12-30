@@ -10,6 +10,8 @@ import {
   loginStartRpc,
   loginStatusRpc,
   refreshUsageRpc,
+  removeRpc,
+  renameRpc,
   snapshotRpc,
   targetSchema,
   useAccountRpc,
@@ -19,7 +21,7 @@ import { AiswCli } from "./server/cli";
 import { discoverAccounts, toUsageReport } from "./server/report";
 import { AiswState } from "./server/state";
 import { NativeUsageTakeover, type ConfigApi } from "./server/takeover";
-import { LoginManager } from "./server/login";
+import { LoginManager, suggestName } from "./server/login";
 
 const LIVE_MAX_AGE_MS = 10 * 60_000;
 
@@ -39,9 +41,20 @@ export default function contribute(server: PluginServerContext) {
   const takeover = new NativeUsageTakeover(join(dataDir(), "native-usage-replaced.json"));
   const logins = new LoginManager(
     async () => (await values()).aiswPath.trim() || "aisw",
-    (provider, name) => {
+    // A new login was saved under a temporary name: name it after its email (unique), note if the
+    // same account is already saved, and take a first quota reading.
+    async (provider, tempName) => {
       state.invalidateAccounts();
-      void state.refresh([{ provider, name }]); // first reading for the new account
+      const accounts = (await state.listAccounts()).filter((a) => a.provider === provider);
+      const added = accounts.find((a) => a.name === tempName);
+      const same = (a: (typeof accounts)[number]) =>
+        !!added?.email && a.email?.toLowerCase() === added.email.toLowerCase() && (a.account_id ?? "") === (added.account_id ?? "");
+      const duplicateOf = accounts.find((a) => a.name !== tempName && same(a))?.name;
+      const name = suggestName(added?.email, added?.kind, new Set(accounts.map((a) => a.name)));
+      await cli.rename(provider, tempName, name);
+      state.invalidateAccounts();
+      void state.refresh([{ provider, name }]);
+      return { name, ...(duplicateOf ? { duplicateOf } : {}) };
     },
   );
 
@@ -64,10 +77,25 @@ export default function contribute(server: PluginServerContext) {
     return { account };
   });
 
-  server.handle(loginStartRpc, ({ provider, name }) => logins.start(provider, name));
+  server.handle(loginStartRpc, ({ method }) => logins.start(method));
   server.handle(loginStatusRpc, ({ id }) => logins.status(id));
   server.handle(loginInputRpc, ({ id, text }) => logins.input(id, text));
   server.handle(loginCancelRpc, ({ id }) => logins.cancel(id));
+  server.handle(renameRpc, async ({ provider, from, to }) => {
+    if (from !== to) {
+      await cli.rename(provider, from, to);
+      state.moveReading(provider, from, to);
+      state.invalidateAccounts();
+      logins.renamed(provider, from, to);
+    }
+    return { ok: true };
+  });
+  server.handle(removeRpc, async (t) => {
+    await cli.remove(t);
+    state.moveReading(t.provider, t.name, null);
+    state.invalidateAccounts();
+    return { ok: true };
+  });
 
   // Optional: list saved accounts that are not live in Paseo's built-in usage panel. Off by
   // default; the AI accounts panel is the full view. Each check runs the vendor's own CLI, so

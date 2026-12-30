@@ -141,6 +141,16 @@ export class AiswState {
     });
   }
 
+  /** Moves (or with to=null drops) an account's cached reading after rename/remove. */
+  moveReading(provider: string, from: string, to: string | null) {
+    const k = `${provider}/${from}`;
+    const hit = this.usage.get(k);
+    if (!hit) return;
+    this.usage.delete(k);
+    if (to) this.usage.set(`${provider}/${to}`, { ...hit, result: { ...hit.result, name: to } });
+    this.persist();
+  }
+
   /** Forget the cached account list (an account was added outside `use`). */
   invalidateAccounts() {
     this.accounts = null;

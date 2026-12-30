@@ -97,33 +97,58 @@ export function targetKey(t: { provider: string; name: string }): string {
 /** Account names accepted by aisw (internal/store.ValidateName). */
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/** Official sign-in options, in the order the official CLIs show them. */
+export const LOGIN_METHODS = {
+  agy: ["agy-google", "agy-api-key", "agy-agent-platform"],
+  codex: ["codex-chatgpt", "codex-device", "codex-api-key"],
+} as const;
+export const loginMethodSchema = z.enum([...LOGIN_METHODS.agy, ...LOGIN_METHODS.codex]);
+export type LoginMethod = z.infer<typeof loginMethodSchema>;
+/** Options whose credentials live outside the CLI's login files, so aisw cannot switch them. */
+export const UNSUPPORTED_METHODS: readonly LoginMethod[] = ["agy-api-key", "agy-agent-platform"];
+
 /** An in-plugin sign-in run by the official CLI in an isolated home (via `aisw <provider> add`). */
 export const loginStateSchema = z.object({
   id: z.string(),
   provider: z.enum(AISW_PROVIDERS),
+  method: loginMethodSchema,
+  /** Temporary name while signing in; the final (auto or user-chosen) name afterwards. */
   name: z.string(),
-  status: z.enum(["running", "succeeded", "failed", "cancelled"]),
+  status: z.enum(["running", "saving", "succeeded", "failed", "cancelled"]),
   /** Official CLI output (ANSI stripped), for the "show details" view. */
   output: z.string(),
   /** Sign-in link printed by the official CLI. */
   url: z.string().optional(),
   /** Codex device code to enter on the sign-in page. */
   code: z.string().optional(),
-  /** Antigravity is waiting for the authorization code (or landing URL). */
+  /** agy is waiting for the authorization code (or landing URL). */
   needsCode: z.boolean(),
+  /** codex browser sign-in: the callback page URL can be pasted when the browser is elsewhere. */
+  needsCallback: z.boolean(),
+  /** codex API key sign-in is waiting for the key. */
+  needsSecret: z.boolean(),
+  /** The new login is the same account as this saved one. */
+  duplicateOf: z.string().optional(),
   error: z.string().optional(),
 });
 export type LoginState = z.infer<typeof loginStateSchema>;
 
-export const loginStartRpc = defineRpc({
-  name: "aisw.login-start",
-  input: z.object({ provider: z.enum(AISW_PROVIDERS), name: z.string().regex(ACCOUNT_NAME_RE) }),
-  output: loginStateSchema,
-});
+export const loginStartRpc = defineRpc({ name: "aisw.login-start", input: z.object({ method: loginMethodSchema }), output: loginStateSchema });
 export const loginStatusRpc = defineRpc({ name: "aisw.login-status", input: z.object({ id: z.string() }), output: loginStateSchema });
 export const loginInputRpc = defineRpc({
   name: "aisw.login-input",
-  input: z.object({ id: z.string(), text: z.string().min(1).max(4096) }),
+  input: z.object({ id: z.string(), text: z.string().min(1).max(8192) }),
   output: loginStateSchema,
 });
 export const loginCancelRpc = defineRpc({ name: "aisw.login-cancel", input: z.object({ id: z.string() }), output: loginStateSchema });
+
+export const renameRpc = defineRpc({
+  name: "aisw.rename",
+  input: z.object({ provider: z.enum(AISW_PROVIDERS), from: z.string().min(1), to: z.string().regex(ACCOUNT_NAME_RE) }),
+  output: z.object({ ok: z.boolean() }),
+});
+export const removeRpc = defineRpc({
+  name: "aisw.remove",
+  input: targetSchema,
+  output: z.object({ ok: z.boolean() }),
+});
