@@ -1,0 +1,9 @@
+{
+  "id": "aisw",
+  "name": "aisw accounts",
+  "description": "See quota for every saved Antigravity and OpenAI Codex account and switch the live login, using only the official CLIs.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}

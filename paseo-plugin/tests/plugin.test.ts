@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Account, Target, UsageResult } from "../shared/contracts";
+import { AiswCli } from "../server/cli";
+import { accountKey, toUsageAccount, toUsageReport, toUsageWindow } from "../server/report";
+import { AiswState } from "../server/state";
+
+test("agy windows get group-qualified ids, labels and durations", () => {
+  const w = toUsageWindow("agy", {
+    group: "Claude and GPT models",
+    label: "Five Hour Limit Remaining",
+    remaining_percent: 86,
+    resets_at: "2026-12-30T07:51:16Z",
+  });
+  assert.equal(w.id, "claude-and-gpt-models-5-hour");
+  assert.equal(w.label, "Claude and GPT models · 5 hour");
+  assert.equal(w.shortLabel, "C5h");
+  assert.equal(w.usedPct, 14);
+  assert.equal(w.remainingPct, 86);
+  assert.equal(w.durationSeconds, 18000);
+  assert.equal(w.tone, "ok");
+  const weekly = toUsageWindow("agy", { group: "Gemini Models", label: "Weekly Limit Remaining", remaining_percent: 5 });
+  assert.equal(weekly.shortLabel, "Gwk");
+  assert.equal(weekly.tone, "danger");
+  assert.equal(weekly.resetsAt, null);
+});
+
+test("codex windows and credits", () => {
+  const r: UsageResult = {
+    provider: "codex",
+    name: "ray",
+    active: true,
+    email: "a@b.c",
+    plan: "plus",
+    windows: [
+      { group: "Codex", label: "5h limit remaining", remaining_percent: 47, resets_at: "2026-12-30T09:28:26Z" },
+      { group: "Codex", label: "Weekly limit remaining", remaining_percent: 92 },
+    ],
+    notes: ["credits balance: 21756.80", "something else"],
+  };
+  const rep = toUsageReport(r, "2026-12-30T08:00:00Z");
+  assert.equal(rep.status, "available");
+  if (rep.status !== "available") return;
+  assert.equal(rep.planLabel, "plus");
+  assert.deepEqual(rep.windows.map((w) => [w.id, w.shortLabel, w.usedPct]), [["5-hour", "5h", 53], ["weekly", "wk", 8]]);
+  assert.equal(rep.balances?.[0]?.remaining, 21756.8);
+  assert.ok(rep.details?.some((d) => d.value === "something else"));
+  assert.ok(rep.details?.some((d) => d.value === "codex/ray (live)"));
+});
+
+test("errors become error reports; keys never contain emails", () => {
+  const rep = toUsageReport({ provider: "agy", name: "main", active: false, error: "Eligibility check failed" });
+  assert.deepEqual(rep, { status: "error", error: "Eligibility check failed" });
+  assert.equal(accountKey("agy", "a b/c"), "aisw.agy.a_b_c");
+  const acct: Account = { provider: "agy", name: "jp", active: false, email: "x@y.z" };
+  const ua = toUsageAccount(acct);
+  assert.equal(ua.key, "aisw.agy.jp");
+  assert.equal(ua.provider, "antigravity");
+  assert.ok(!ua.key.includes("@"));
+});
+
+function fakeCli(opts: { delayMs?: number } = {}) {
+  let running = 0;
+  let maxRunning = 0;
+  const calls: string[] = [];
+  const accounts: Account[] = [
+    { provider: "agy", name: "a", active: true },
+    { provider: "codex", name: "b", active: false },
+  ];
+  const cli = {
+    list: async () => {
+      calls.push("list");
+      return accounts;
+    },
+    doctor: async () => [],
+    use: async (t: Target) => ({ provider: t.provider, name: t.name, active: true }) as Account,
+    usage: async (t: Target): Promise<UsageResult> => {
+      calls.push(`usage ${t.provider}/${t.name}`);
+      running++;
+      maxRunning = Math.max(maxRunning, running);
+      await new Promise((r) => setTimeout(r, opts.delayMs ?? 20));
+      running--;
+      if (t.name === "bad") throw new Error("boom");
+      return { provider: t.provider, name: t.name, active: false, windows: [] };
+    },
+  };
+  return { cli: cli as unknown as AiswCli, calls, max: () => maxRunning };
+}
+
+test("quota checks run one at a time and are deduplicated", async () => {
+  const f = fakeCli();
+  const st = new AiswState(f.cli);
+  const queued = await st.refresh();
+  assert.deepEqual(queued, ["agy/a", "codex/b"]);
+  assert.deepEqual(await st.refresh(), [], "already queued/running targets are not queued twice");
+  const [x, y] = await Promise.all([st.fetchNow({ provider: "agy", name: "a" }), st.fetchNow({ provider: "codex", name: "b" })]);
+  assert.equal(x.result.name, "a");
+  assert.equal(y.result.name, "b");
+  assert.equal(f.max(), 1);
+  assert.equal(f.calls.filter((c) => c.startsWith("usage")).length, 2);
+  // fresh reading reused, no new vendor call
+  await st.fetchNow({ provider: "agy", name: "a" });
+  assert.equal(f.calls.filter((c) => c.startsWith("usage")).length, 2);
+  const snap = await st.snapshot();
+  assert.equal(snap.refreshing, null);
+  assert.equal(Object.keys(snap.usage).length, 2);
+});
+
+test("failed checks are cached as errors and resolve waiters", async () => {
+  const f = fakeCli();
+  const st = new AiswState(f.cli);
+  const e = await st.fetchNow({ provider: "agy", name: "bad" });
+  assert.equal(e.result.error, "boom");
+});
+
+test("AiswCli surfaces aisw JSON errors and missing binaries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aisw-plugin-test-"));
+  const bin = join(dir, "aisw");
+  writeFileSync(bin, `#!/bin/sh\necho '{"error":"no saved agy account \\"x\\""}'\nexit 1\n`);
+  chmodSync(bin, 0o755);
+  await assert.rejects(new AiswCli(async () => bin).use({ provider: "agy", name: "x" }), /no saved agy account "x"/);
+  await assert.rejects(new AiswCli(async () => join(dir, "missing")).list(), /aisw not found/);
+  const ok = join(dir, "ok");
+  writeFileSync(ok, `#!/bin/sh\n[ "$1" = "--json" ] && [ "$2" = "list" ] && echo '{"accounts":[{"provider":"codex","name":"w","active":true,"slots":["auth.json"],"email":"w@x.y"}]}'\n`);
+  chmodSync(ok, 0o755);
+  const list = await new AiswCli(async () => ok).list();
+  assert.equal(list[0]?.email, "w@x.y");
+});

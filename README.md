@@ -80,3 +80,17 @@ aisw/<provider>/.add-logs/<name>-<ts>/  # add 失败时保留的官方 CLI 日�
   改成 `"file"`。
 
 实现细节和各官方 CLI 的行为记录见 [docs/design.md](docs/design.md)。
+
+## Paseo 插件
+
+[paseo-plugin/](paseo-plugin/) 是基于 aisw 的 Paseo 插件，它只调用 `aisw --json ...`，提供以下功能：
+
+- **AI 账号页面**：从侧边栏底部的钥匙图标进入，也可以作为工作区面板打开。可以查看所有账号的额度、切换 live 登录，以及在 Paseo 终端里添加账号。
+- **额度来源**：在 Paseo 的额度视图里增加 "aisw · Antigravity" 和 "aisw · OpenAI Codex"。查询需要手动刷新，并逐个账号串行执行。
+
+```bash
+paseo plugin install /path/to/aisw/paseo-plugin     # 本地目录安装，改代码后执行 paseo plugin reload aisw
+cd paseo-plugin && npm ci && npm run typecheck && npm test
+```
+
+用户说明见 [OVERVIEW.zh-CN.md](paseo-plugin/OVERVIEW.zh-CN.md)。

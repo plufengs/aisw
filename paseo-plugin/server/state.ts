@@ -1,0 +1,132 @@
+import type { Account, CachedUsage, Snapshot, Target, UsageResult } from "../shared/contracts";
+import { targetKey } from "../shared/contracts";
+import type { AiswCli } from "./cli";
+
+const LIST_TTL_MS = 5_000;
+/** A quota reading this recent is reused instead of asking the vendor again. */
+const FRESH_MS = 60_000;
+
+interface Waiter {
+  resolve(v: CachedUsage): void;
+  reject(e: Error): void;
+}
+
+/**
+ * In-memory plugin state. All quota checks go through one FIFO queue, so the
+ * official CLIs are never run in parallel bursts, whoever asks (the accounts
+ * screen or Paseo's usage panel).
+ */
+export class AiswState {
+  readonly usage = new Map<string, CachedUsage>();
+  private queue: Target[] = [];
+  private refreshing: string | null = null;
+  private waiters = new Map<string, Waiter[]>();
+  private pumping = false;
+  private disposed = false;
+  private accounts: { at: number; value: Account[] } | null = null;
+  private listing: Promise<Account[]> | null = null;
+
+  constructor(private readonly cli: AiswCli) {}
+
+  /** Saved accounts (single-flight, briefly cached; served from cache while a check runs). */
+  async listAccounts(): Promise<Account[]> {
+    const cached = this.accounts;
+    if (cached && (Date.now() - cached.at < LIST_TTL_MS || this.refreshing)) return cached.value;
+    if (!this.listing) {
+      this.listing = this.cli
+        .list()
+        .then((value) => {
+          this.accounts = { at: Date.now(), value };
+          return value;
+        })
+        .finally(() => {
+          this.listing = null;
+        });
+    }
+    return this.listing;
+  }
+
+  async snapshot(): Promise<Snapshot> {
+    const base = {
+      usage: Object.fromEntries(this.usage),
+      refreshing: this.refreshing,
+      refreshQueue: this.queue.map(targetKey),
+    };
+    try {
+      const [accounts, checks] = await Promise.all([this.listAccounts(), this.cli.doctor()]);
+      return { ...base, accounts, checks };
+    } catch (e) {
+      return { ...base, accounts: this.accounts?.value ?? [], checks: [], error: (e as Error).message };
+    }
+  }
+
+  /** Queue checks for targets (default: every saved account). Returns the queued keys. */
+  async refresh(targets?: Target[]): Promise<string[]> {
+    const list = targets ?? (await this.listAccounts()).map((a) => ({ provider: a.provider, name: a.name }));
+    const queued: string[] = [];
+    for (const t of list) {
+      if (this.enqueue(t)) queued.push(targetKey(t));
+    }
+    return queued;
+  }
+
+  /** One account's quota for Paseo's usage panel; reuses a fresh reading. */
+  fetchNow(t: Target): Promise<CachedUsage> {
+    const key = targetKey(t);
+    const hit = this.usage.get(key);
+    if (hit && !hit.result.error && Date.now() - Date.parse(hit.fetchedAt) < FRESH_MS) return Promise.resolve(hit);
+    return new Promise((resolve, reject) => {
+      const list = this.waiters.get(key) ?? [];
+      list.push({ resolve, reject });
+      this.waiters.set(key, list);
+      this.enqueue(t);
+    });
+  }
+
+  async use(t: Target): Promise<Account> {
+    const account = await this.cli.use(t);
+    this.accounts = null; // active flags changed
+    return account;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.queue = [];
+    for (const [, ws] of this.waiters) for (const w of ws) w.reject(new Error("aisw plugin stopped"));
+    this.waiters.clear();
+  }
+
+  private enqueue(t: Target): boolean {
+    const key = targetKey(t);
+    if (this.refreshing === key || this.queue.some((q) => targetKey(q) === key)) return false;
+    this.queue.push(t);
+    void this.pump();
+    return true;
+  }
+
+  private async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.queue.length && !this.disposed) {
+        const t = this.queue.shift()!;
+        const key = targetKey(t);
+        this.refreshing = key;
+        let entry: CachedUsage;
+        try {
+          entry = { result: await this.cli.usage(t), fetchedAt: new Date().toISOString() };
+        } catch (e) {
+          const result: UsageResult = { provider: t.provider, name: t.name, active: false, error: (e as Error).message };
+          entry = { result, fetchedAt: new Date().toISOString() };
+        }
+        if (this.disposed) break;
+        this.usage.set(key, entry);
+        for (const w of this.waiters.get(key) ?? []) w.resolve(entry);
+        this.waiters.delete(key);
+      }
+    } finally {
+      this.refreshing = null;
+      this.pumping = false;
+    }
+  }
+}
