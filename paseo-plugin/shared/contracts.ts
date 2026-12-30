@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** aisw provider ids and the Paseo provider each one logs in. */
@@ -151,4 +151,22 @@ export const removeRpc = defineRpc({
   name: "aisw.remove",
   input: targetSchema,
   output: z.object({ ok: z.boolean() }),
+});
+
+/** Which daemon this plugin instance runs on (Paseo server id), for the host picker. */
+export const identityRpc = defineRpc({
+  name: "aisw.identity",
+  input: z.object({}),
+  output: z.object({ serverId: z.string().optional(), hostname: z.string() }),
+});
+
+/**
+ * One RPC call delivered through a subscription: lets the window opened from one host's
+ * installation talk to the aisw installation of another host (client.subscribe is bound to the
+ * installation's own host). The handler pushes exactly one result event, then closes.
+ */
+export const callSubscription = defineSubscription({
+  name: "aisw.call",
+  input: z.object({ method: z.string(), input: z.unknown() }),
+  event: z.object({ ok: z.boolean(), result: z.unknown().optional(), error: z.string().optional() }),
 });

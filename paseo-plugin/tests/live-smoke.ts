@@ -6,7 +6,7 @@ type Handler = (input: unknown, ctx: unknown) => unknown;
 const handlers = new Map<string, Handler>();
 const sources: any[] = [];
 const server: any = {
-  registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { aiswPath: process.env.AISW_BIN || "aisw", showInUsagePanel: process.env.SHOW !== "0" } }), subscribe: () => () => {} }),
+  registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { aiswPath: process.env.AISW_BIN || "aisw", showInUsagePanel: process.env.SHOW !== "0", replaceNativeUsage: true, autoCheckLive: false, display: "used" } }), subscribe: () => () => {} }),
   handle: (contract: { name: string }, h: Handler) => handlers.set(contract.name, h),
   registerUsageSource: (s: unknown) => sources.push(s),
 };
@@ -14,7 +14,11 @@ const stop = contribute(server);
 
 async function main() {
 
-const snap: any = await handlers.get("aisw.snapshot")!({}, {});
+// Read-only: the fake config API refuses writes, so the real daemon config is never changed.
+const ctx = { paseo: { config: { get: async () => ({ config: { usage: { enabled: false } } }), patch: async () => { throw new Error("smoke test: read-only"); } } } };
+const snap: any = await handlers.get("aisw.snapshot")!({}, ctx);
+const ident: any = await handlers.get("aisw.identity")!({}, ctx);
+console.log("identity:", ident.serverId, ident.hostname);
 console.log("snapshot accounts:", snap.accounts.map((a: any) => `${a.active ? "*" : " "}${a.provider}/${a.name}`).join(", "));
 console.log("snapshot error:", snap.error ?? "-", "| warnings:", snap.checks.flatMap((c: any) => c.warnings).length);
 for (const s of sources) {

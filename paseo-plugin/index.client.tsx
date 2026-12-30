@@ -1,18 +1,21 @@
 import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { useHosts, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Modal as RNModal, Pressable, Text, View, useWindowDimensions } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { AccountsView, fmtPct, useDisplay, usePins, useSnapshot } from "./client/accounts-view";
 import { messages } from "./client/i18n";
+import { HostApiProvider, ensureHost, makeCall, registerHost, useRegisteredHosts, type Call, type HostApi } from "./client/api";
 import { AISW_PROVIDERS, PASEO_PROVIDER, targetKey } from "./shared/contracts";
 import { CREDITS_PIN, compactNumber, creditsOf, pinKey, sortWindows } from "./shared/format";
 import { aiswSettings } from "./shared/settings";
 
 const ICON = "KeyRound";
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
+/** This installation's own host API (module scope is per installation, i.e. per host). */
+let ownCall: Call | null = null;
 
 function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
@@ -22,12 +25,15 @@ function Providers({ children }: { children: ReactNode }) {
  * The AI accounts window, floating over the whole page like Paseo's usage window but sized for
  * the list: up to 820 x 880 on wide screens; on phones a bottom sheet that fits its content.
  */
-function FloatingWindow({ open, onClose, theme, compact, title, children }: {
+function FloatingWindow({ open, onClose, theme, compact, title, subtitle, headerExtra, children }: {
   open: boolean;
   onClose(): void;
   theme: PluginTheme;
   compact: boolean;
   title: string;
+  subtitle?: string;
+  /** Rendered under the title (the host picker). */
+  headerExtra?: ReactNode;
   children: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
@@ -59,11 +65,17 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
             <View style={{ alignItems: "center", paddingTop: 8 }}>
               <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: c.border }} />
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 12, borderBottomColor: c.border, borderBottomWidth: 1 }}>
-              <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{title}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
-                <Icon name="X" size={20} color={c.foregroundMuted} />
-              </Pressable>
+            <View style={{ paddingHorizontal: 20, paddingVertical: 12, gap: 10, borderBottomColor: c.border, borderBottomWidth: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{title}</Text>
+                  {subtitle ? <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{subtitle}</Text> : null}
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
+                  <Icon name="X" size={20} color={c.foregroundMuted} />
+                </Pressable>
+              </View>
+              {headerExtra}
             </View>
             <View style={{ flexShrink: 1 }}>{children}</View>
           </View>
@@ -94,12 +106,18 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
             cursor: "auto",
           } as object}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, borderBottomColor: c.border, borderBottomWidth: 1 }}>
-            <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{title}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
-              <Icon name="X" size={18} color={c.foregroundMuted} />
-            </Pressable>
-          </View>
+            <View style={{ paddingHorizontal: 20, paddingVertical: 14, gap: 10, borderBottomColor: c.border, borderBottomWidth: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{title}</Text>
+                  {subtitle ? <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{subtitle}</Text> : null}
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
+                  <Icon name="X" size={20} color={c.foregroundMuted} />
+                </Pressable>
+              </View>
+              {headerExtra}
+            </View>
           <View style={{ flexShrink: 1 }}>{children}</View>
         </Pressable>
       </Pressable>
@@ -107,12 +125,73 @@ function FloatingWindow({ open, onClose, theme, compact, title, children }: {
   );
 }
 
+/** Host chips like Paseo's usage window: shown when more than one host is configured. */
+function HostPicker({ theme, selected, onSelect }: { theme: PluginTheme; selected: string; onSelect(id: string): void }) {
+  const { t } = useTranslation(messages);
+  const hosts = useHosts();
+  const c = theme.colors;
+  if (hosts.length < 2) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+      <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{t("host")}</Text>
+      {hosts.map((h) => {
+        const active = h.serverId === selected;
+        return (
+          <Pressable
+            key={h.serverId}
+            accessibilityRole="button"
+            onPress={() => onSelect(h.serverId)}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: active ? c.accent : c.border,
+              backgroundColor: active ? c.accent : "transparent",
+            }}
+          >
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: h.status === "online" ? c.statusSuccess : c.border }} />
+            <Text style={{ color: active ? c.accentForeground : c.foreground, fontSize: 13 }}>{h.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Window body for the picked host: its aisw installation, or why it cannot be shown. */
+function HostBody({ theme, layout, serverId }: { theme: PluginTheme; layout: { compact: boolean }; serverId: string }) {
+  const { t } = useTranslation(messages);
+  const hosts = useHosts();
+  const registered = useRegisteredHosts();
+  const api: HostApi | undefined = registered.get(serverId);
+  const label = hosts.find((h) => h.serverId === serverId)?.label ?? serverId;
+  if (!api) {
+    const offline = hosts.find((h) => h.serverId === serverId)?.status !== "online";
+    return (
+      <View style={{ padding: 20 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{offline ? t("hostOffline", { host: label }) : t("notInstalled", { host: label })}</Text>
+      </View>
+    );
+  }
+  return (
+    <HostApiProvider value={api}>
+      <AccountsView theme={theme} layout={layout} />
+    </HostApiProvider>
+  );
+}
+
 /**
  * Sidebar footer summary in the style of Paseo's usage row: per provider, its icon and the live
  * account's pinned quota values. Pressing it opens the AI accounts window floating over the page.
  */
-function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
+function SidebarSummaryInner({ theme, layout, host }: PluginSidebarItemProps) {
   const [windowOpen, setWindowOpen] = useState(false);
+  const [selected, setSelected] = useState(host.id);
+  const hosts = useHosts();
   const { t } = useTranslation(messages);
   const snap = useSnapshot(60_000);
   const display = useDisplay();
@@ -130,16 +209,28 @@ function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
     if (credits != null && isPinned(CREDITS_PIN)) values.push({ key: CREDITS_PIN, text: compactNumber(credits), remaining: undefined });
     return values.length ? [{ provider: p, values }] : [];
   });
-  const open = () => setWindowOpen(true);
+  const open = () => {
+    setSelected(host.id);
+    setWindowOpen(true);
+  };
+  const selectedLabel = hosts.find((h) => h.serverId === selected)?.label ?? (selected === host.id ? host.label : selected);
   const floating = (
-    <FloatingWindow open={windowOpen} onClose={() => setWindowOpen(false)} theme={theme} compact={layout.compact} title={t("title")}>
-      <AccountsView theme={theme} layout={layout} />
+    <FloatingWindow
+      open={windowOpen}
+      onClose={() => setWindowOpen(false)}
+      theme={theme}
+      compact={layout.compact}
+      title={t("usageTitle")}
+      subtitle={selectedLabel}
+      headerExtra={<HostPicker theme={theme} selected={selected} onSelect={setSelected} />}
+    >
+      <HostBody theme={theme} layout={layout} serverId={selected} />
     </FloatingWindow>
   );
   if (groups.length === 0)
     return (
       <>
-        <SidebarRow icon={ICON} label={t("title")} onPress={open} />
+        <SidebarRow icon={ICON} label={t("usageTitle")} onPress={open} />
         {floating}
       </>
     );
@@ -149,7 +240,7 @@ function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
     <>
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t("title")}
+      accessibilityLabel={t("usageTitle")}
       onPress={open}
       style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 12, rowGap: 4, paddingHorizontal: 12, paddingVertical: 6 }}
     >
@@ -170,9 +261,13 @@ function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
 }
 
 function SidebarSummary(props: PluginSidebarItemProps) {
+  const call = ownCall!;
+  useEffect(() => ensureHost(props.host.id, call), [props.host.id, call]); // fallback if the daemon cannot report its id
   return (
     <Providers>
-      <SidebarSummaryInner {...props} />
+      <HostApiProvider value={{ serverId: props.host.id, call }}>
+        <SidebarSummaryInner {...props} />
+      </HostApiProvider>
     </Providers>
   );
 }
@@ -231,8 +326,10 @@ function SettingsView({ theme }: PluginSurfaceProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  const title = messages.message("title");
+  const title = messages.message("usageTitle");
+  ownCall = makeCall(client);
   const cleanups = [
+    registerHost(client),
     client.addSidebarFooterItem({ id: "usage", title, Component: SidebarSummary }),
     client.addSettingsScreen({ id: "settings", title: messages.message("settingsTitle"), icon: ICON, Component: SettingsView }),
   ];

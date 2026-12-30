@@ -326,3 +326,33 @@ test("sign-in sessions: agy code, codex API key, codex callback, cancel, naming"
   assert.deepEqual(saved, ["agy", "codex", "codex"]);
   lm.dispose();
 });
+
+test("cross-host bridge: aisw.call runs any RPC and reports the daemon's server id", async () => {
+  const home = mkdtempSync(join(tmpdir(), "aisw-bridge-"));
+  writeFileSync(join(home, "server-id"), "srv_test123\n");
+  const prev = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  try {
+    const { default: contribute } = await import("../index.server");
+    const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
+    const server = {
+      registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { aiswPath: "/nonexistent/aisw", replaceNativeUsage: false, autoCheckLive: false, display: "used", showInUsagePanel: false } }), subscribe: () => () => {} }),
+      handle: (c: { name: string }, h: (input: unknown, ctx: unknown) => unknown) => handlers.set(c.name, h),
+      registerUsageSource: () => {},
+    };
+    const stop = contribute(server as never);
+    const events: unknown[] = [];
+    const ctx = { push: async (e: unknown) => void events.push(e), paseo: {}, signal: new AbortController().signal };
+    await handlers.get("aisw.call")!({ method: "aisw.identity", input: {} }, ctx);
+    assert.equal((events[0] as { ok: boolean; result: { serverId: string } }).result.serverId, "srv_test123");
+    await handlers.get("aisw.call")!({ method: "aisw.nope", input: {} }, ctx);
+    assert.deepEqual(events[1], { ok: false, error: "Unknown aisw method aisw.nope" });
+    await handlers.get("aisw.call")!({ method: "aisw.use", input: { provider: "agy" } }, ctx);
+    assert.equal((events[2] as { ok: boolean }).ok, false, "inputs are validated against the RPC schema");
+    assert.ok(handlers.has("aisw.snapshot") && handlers.has("aisw.login-start"), "RPCs stay available directly");
+    stop();
+  } finally {
+    if (prev === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = prev;
+  }
+});

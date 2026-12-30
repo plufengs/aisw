@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { openExternalUrl, useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { useHostApi } from "./api";
 import { Icon, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -34,14 +35,15 @@ import { messages } from "./i18n";
 
 type T = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
 
-export const SNAPSHOT_KEY = ["aisw", "snapshot"] as const;
+/** Snapshot query key, per host (the window can show any host running aisw). */
+export const snapshotKey = (serverId: string) => ["aisw", serverId, "snapshot"] as const;
 
 /** Shared snapshot query; polls fast while checks are running. */
 export function useSnapshot(idleMs = 15000) {
-  const call = useRpc(snapshotRpc);
+  const { serverId, call } = useHostApi();
   return useQuery({
-    queryKey: SNAPSHOT_KEY,
-    queryFn: () => call({}),
+    queryKey: snapshotKey(serverId),
+    queryFn: () => call(snapshotRpc, {}),
     refetchInterval: (q) => {
       const d = q.state.data as Snapshot | undefined;
       return d && (d.refreshing || d.refreshQueue.length) ? 2000 : idleMs;
@@ -433,12 +435,14 @@ function AddAccount({ s, t, onDone }: { s: Styles; t: T; onDone(): void }) {
   const settings = useSettings(aiswSettings);
   const toast = useToast();
   const qc = useQueryClient();
-  const start = useRpc(loginStartRpc);
-  const status = useRpc(loginStatusRpc);
-  const input = useRpc(loginInputRpc);
-  const cancel = useRpc(loginCancelRpc);
-  const renameCall = useRpc(renameRpc);
-  const removeCall = useRpc(removeRpc);
+  const { serverId, call } = useHostApi();
+  const SNAPSHOT_KEY = snapshotKey(serverId);
+  const start = (i: { method: LoginMethod }) => call(loginStartRpc, i);
+  const status = (i: { id: string }) => call(loginStatusRpc, i);
+  const input = (i: { id: string; text: string }) => call(loginInputRpc, i);
+  const cancel = (i: { id: string }) => call(loginCancelRpc, i);
+  const renameCall = (i: { provider: AiswProvider; from: string; to: string }) => call(renameRpc, i);
+  const removeCall = (i: { provider: AiswProvider; name: string }) => call(removeRpc, i);
   const [provider, setProvider] = useState<AiswProvider | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
@@ -450,7 +454,7 @@ function AddAccount({ s, t, onDone }: { s: Styles; t: T; onDone(): void }) {
   const tm = (k: MethodKey) => t(k as never);
 
   const login = useQuery({
-    queryKey: ["aisw", "login", sessionId],
+    queryKey: ["aisw", serverId, "login", sessionId],
     queryFn: () => status({ id: sessionId! }),
     enabled: !!sessionId,
     refetchInterval: (q) => {
@@ -484,7 +488,7 @@ function AddAccount({ s, t, onDone }: { s: Styles; t: T; onDone(): void }) {
       const r = await start({ method });
       setAnswer("");
       setDetails(false);
-      qc.setQueryData(["aisw", "login", r.id], r);
+      qc.setQueryData(["aisw", serverId, "login", r.id], r);
       setSessionId(r.id);
     });
   const submit = () => run(() => input({ id: st!.id, text: answer }).then(() => (setAnswer(""), login.refetch())));
@@ -729,19 +733,19 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
   const pinsApi = usePins();
   const toast = useToast();
   const qc = useQueryClient();
-  const refreshCall = useRpc(refreshUsageRpc);
-  const useCall = useRpc(useAccountRpc);
+  const { serverId, call } = useHostApi();
+  const SNAPSHOT_KEY = snapshotKey(serverId);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
 
   const snap = useSnapshot();
   const display = useDisplay();
   const refresh = useMutation({
-    mutationFn: (targets?: { provider: AiswProvider; name: string }[]) => refreshCall(targets ? { targets } : {}),
+    mutationFn: (targets?: { provider: AiswProvider; name: string }[]) => call(refreshUsageRpc, targets ? { targets } : {}),
     onSettled: () => qc.invalidateQueries({ queryKey: SNAPSHOT_KEY }),
   });
   const switchTo = useMutation({
-    mutationFn: (a: Account) => useCall({ provider: a.provider, name: a.name }),
+    mutationFn: (a: Account) => call(useAccountRpc, { provider: a.provider, name: a.name }),
     onSuccess: ({ account }) => {
       toast.show(t("switched", { name: account.name, provider: PROVIDER_TITLE[account.provider] }), { variant: "success" });
     },

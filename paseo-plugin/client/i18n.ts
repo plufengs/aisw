@@ -110,6 +110,10 @@ const en = {
   discard: "Discard the new copy",
   done: "Done",
   addAnother: "Add another",
+  usageTitle: "Usage",
+  host: "Host",
+  notInstalled: "aisw is not installed on {{host}}. Install the aisw plugin and the aisw CLI there to see its accounts.",
+  hostOffline: "{{host}} is offline.",
   nativeHint: "Paseo's own Usage row may still be shown in the sidebar: hide it with Usage settings > Show in sidebar.",
 };
 
@@ -226,6 +230,10 @@ export const messages = defineTranslations({
       discard: "丢弃新的副本",
       done: "完成",
       addAnother: "继续添加",
+      usageTitle: "使用情况",
+      host: "主机",
+      notInstalled: "{{host}} 上没有安装 aisw。在那台主机上安装 aisw 插件和 aisw 命令行工具后即可查看它的账号。",
+      hostOffline: "{{host}} 已离线。",
       nativeHint: "侧边栏里如果还显示 Paseo 自带的 Usage 行，可在 Usage 设置中关闭“Show in sidebar”。",
     },
   },

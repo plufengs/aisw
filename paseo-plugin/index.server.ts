@@ -1,9 +1,13 @@
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginRpcContract, RpcInput } from "@getpaseo/plugin";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import {
   AISW_PROVIDERS,
   PASEO_PROVIDER,
+  callSubscription,
+  identityRpc,
   PROVIDER_TITLE,
   loginCancelRpc,
   loginInputRpc,
@@ -58,7 +62,25 @@ export default function contribute(server: PluginServerContext) {
     },
   );
 
-  server.handle(snapshotRpc, async (_input, ctx) => {
+  // Every RPC is served directly and through the aisw.call bridge (used when this host is picked
+  // in a window opened from another host's installation).
+  type Handler = (input: never, ctx: PluginHandlerContext) => unknown;
+  const bridge = new Map<string, { contract: PluginRpcContract; handler: Handler }>();
+  const rpc = <C extends PluginRpcContract>(contract: C, handler: (input: RpcInput<C>, ctx: PluginHandlerContext) => unknown) => {
+    bridge.set(contract.name, { contract, handler: handler as Handler });
+    server.handle(contract, handler as never);
+  };
+
+  rpc(identityRpc, async () => {
+    let serverId: string | undefined;
+    try {
+      serverId = readFileSync(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "server-id"), "utf8").trim() || undefined;
+    } catch {
+      // older daemons: the client falls back to the host it rendered for
+    }
+    return { ...(serverId ? { serverId } : {}), hostname: hostname() };
+  });
+  rpc(snapshotRpc, async (_input, ctx) => {
     const v = await values();
     const [snap, nativeUsage] = await Promise.all([
       state.snapshot(),
@@ -69,19 +91,19 @@ export default function contribute(server: PluginServerContext) {
     }
     return { ...snap, nativeUsage };
   });
-  server.handle(refreshUsageRpc, async ({ targets }) => ({ queued: await state.refresh(targets) }));
-  server.handle(useAccountRpc, async (target) => {
+  rpc(refreshUsageRpc, async ({ targets }) => ({ queued: await state.refresh(targets) }));
+  rpc(useAccountRpc, async (target) => {
     const account = await state.use(target);
     // The new live account gets a fresh reading right away (it is the one in use now).
     state.autoRefreshLive([account], LIVE_MAX_AGE_MS);
     return { account };
   });
 
-  server.handle(loginStartRpc, ({ method }) => logins.start(method));
-  server.handle(loginStatusRpc, ({ id }) => logins.status(id));
-  server.handle(loginInputRpc, ({ id, text }) => logins.input(id, text));
-  server.handle(loginCancelRpc, ({ id }) => logins.cancel(id));
-  server.handle(renameRpc, async ({ provider, from, to }) => {
+  rpc(loginStartRpc, ({ method }) => logins.start(method));
+  rpc(loginStatusRpc, ({ id }) => logins.status(id));
+  rpc(loginInputRpc, ({ id, text }) => logins.input(id, text));
+  rpc(loginCancelRpc, ({ id }) => logins.cancel(id));
+  rpc(renameRpc, async ({ provider, from, to }) => {
     if (from !== to) {
       await cli.rename(provider, from, to);
       state.moveReading(provider, from, to);
@@ -90,11 +112,22 @@ export default function contribute(server: PluginServerContext) {
     }
     return { ok: true };
   });
-  server.handle(removeRpc, async (t) => {
+  rpc(removeRpc, async (t) => {
     await cli.remove(t);
     state.moveReading(t.provider, t.name, null);
     state.invalidateAccounts();
     return { ok: true };
+  });
+
+  server.handle(callSubscription, async ({ method, input }, ctx) => {
+    const entry = bridge.get(method);
+    try {
+      if (!entry) throw new Error(`Unknown aisw method ${method}`);
+      const result = await entry.handler(entry.contract.input.parse(input) as never, ctx);
+      await ctx.push({ ok: true, result: result as never });
+    } catch (e) {
+      await ctx.push({ ok: false, error: (e as Error).message });
+    }
   });
 
   // Optional: list saved accounts that are not live in Paseo's built-in usage panel. Off by
