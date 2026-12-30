@@ -3,7 +3,7 @@ aisw accounts lets you see and switch between several Antigravity (`agy`) and Op
 ## What it adds
 
 - **AI accounts screen** (sidebar footer key icon), also available as a workspace panel. It lists saved accounts per provider, marks the live login, shows each account's quota windows, and switches the live login after a confirmation.
-- **Usage sources** named "aisw · Antigravity" and "aisw · OpenAI Codex" in Paseo's usage view, covering every saved account rather than only the live one. Antigravity agent sessions also show the live account's quota.
+- **Usage sources** named "aisw · Antigravity" and "aisw · OpenAI Codex" in Paseo's usage view. They list the saved accounts that are not live; Paseo's built-in Antigravity and Codex sources already show the live login, so it is not repeated.
 - **Add account**: from the workspace panel, opens a Paseo terminal that runs the official sign-in (`agy`, or `codex login`, optionally with device code) in an isolated home. From the screen it shows the command to run.
 - **Settings**: the aisw executable path (default `aisw` on the daemon's PATH).
 

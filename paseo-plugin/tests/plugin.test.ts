@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Account, Target, UsageResult } from "../shared/contracts";
 import { AiswCli } from "../server/cli";
-import { accountKey, toUsageAccount, toUsageReport, toUsageWindow } from "../server/report";
+import { accountKey, discoverAccounts, toUsageAccount, toUsageReport, toUsageWindow } from "../server/report";
 import { AiswState } from "../server/state";
 
 test("agy windows get group-qualified ids, labels and durations", () => {
@@ -47,8 +47,7 @@ test("codex windows and credits", () => {
   assert.equal(rep.planLabel, "plus");
   assert.deepEqual(rep.windows.map((w) => [w.id, w.shortLabel, w.usedPct]), [["5-hour", "5h", 53], ["weekly", "wk", 8]]);
   assert.equal(rep.balances?.[0]?.remaining, 21756.8);
-  assert.ok(rep.details?.some((d) => d.value === "something else"));
-  assert.ok(rep.details?.some((d) => d.value === "codex/ray (live)"));
+  assert.deepEqual(rep.details?.map((d) => d.value), ["something else"], "name/email live in the label, not details");
 });
 
 test("errors become error reports; keys never contain emails", () => {
@@ -60,6 +59,18 @@ test("errors become error reports; keys never contain emails", () => {
   assert.equal(ua.key, "aisw.agy.jp");
   assert.equal(ua.provider, "antigravity");
   assert.ok(!ua.key.includes("@"));
+});
+
+test("usage sources skip live logins, which Paseo's built-in sources already show", () => {
+  const accounts: Account[] = [
+    { provider: "agy", name: "jp", active: false },
+    { provider: "agy", name: "zobboat", active: true },
+    { provider: "codex", name: "ray", active: true },
+    { provider: "codex", name: "work", active: false },
+  ];
+  assert.deepEqual(discoverAccounts(accounts, "agy", { kind: "global" }).map((a) => a.key), ["aisw.agy.jp"]);
+  assert.deepEqual(discoverAccounts(accounts, "codex", { kind: "global" }).map((a) => a.key), ["aisw.codex.work"]);
+  assert.deepEqual(discoverAccounts(accounts, "agy", { kind: "session" }), []);
 });
 
 function fakeCli(opts: { delayMs?: number } = {}) {

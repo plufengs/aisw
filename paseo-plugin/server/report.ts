@@ -67,9 +67,8 @@ export function toUsageWindow(provider: AiswProvider, w: AiswWindow): UsageWindo
 export function toUsageReport(r: UsageResult, fetchedAt?: string): UsageReport {
   if (r.error) return { status: "error", error: r.error };
   const balances: UsageBalance[] = [];
+  // Name and email are already the account label; only extra notes become details.
   const details: UsageDetail[] = [];
-  if (r.email) details.push({ id: "email", label: "Email", value: r.email });
-  details.push({ id: "account", label: "aisw account", value: `${r.provider}/${r.name}${r.active ? " (live)" : ""}` });
   for (const note of r.notes ?? []) {
     const credit = /^credits balance:\s*([\d.]+)/i.exec(note);
     if (credit) {
@@ -94,6 +93,16 @@ export function toUsageReport(r: UsageResult, fetchedAt?: string): UsageReport {
     balances,
     details,
   };
+}
+
+/**
+ * Accounts a usage source lists. Paseo's built-in Antigravity and Codex sources
+ * already show the live login (globally and in agent sessions), so aisw only
+ * adds the saved accounts that are not live, and nothing in session scope.
+ */
+export function discoverAccounts(accounts: Account[], provider: AiswProvider, scope: { kind: string }): UsageAccount[] {
+  if (scope.kind !== "global") return [];
+  return accounts.filter((a) => a.provider === provider && !a.active).map(toUsageAccount);
 }
 
 export function toUsageAccount(a: Account): UsageAccount {
