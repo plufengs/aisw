@@ -1,0 +1,54 @@
+# aisw 设计说明
+
+## 模型
+
+每个 provider 只需要说明三件事：
+
+1. **凭据槽位（slot）**：官方 CLI 保存登录状态的文件名。
+2. **live 环境与沙箱环境**：live 是用户真实的 HOME / CODEX_HOME；沙箱是一个临时 HOME，里面只放某一个账号的凭据。
+3. **官方 CLI 的调用方式**：交互登录用什么参数，额度怎么查。
+
+核心逻辑（`internal/core`）不区分 provider：
+
+| 命令 | 行为 |
+| --- | --- |
+| `add` | 建一个空沙箱，在里面前台运行官方 CLI 的登录流程，结束后收回沙箱里出现的凭据。live 登录完全不动。 |
+| `save` | 把 live 凭据复制到存储。 |
+| `use` | 先 sync live 凭据，再把 live 凭据备份到 `.backups`，然后把目标账号写入 live（目标没有的槽位会被删除），最后调用 provider 的 `Finalize`。 |
+| `usage` | 逐个账号串行查询。live 账号直接在 live 环境中查询，之后再 sync 一次；其他账号在各自的沙箱里查询，官方 CLI 刷新过的凭据会写回存储。 |
+| sync | live 凭据的身份（email + account id）如果和某个已保存账号一致，就把 live 内容写回该账号。每个会修改状态的命令开始前都会先 sync。 |
+
+并发方面，每个 provider 一个基于 `O_EXCL` 的锁文件（`<store>/<provider>/.lock`）。`add` 的交互登录阶段不持锁。
+
+## Antigravity（agy ≥ 1.6）行为记录
+
+- **两个凭据槽位**：旧版登录为 `antigravity-oauth-token`，新版 "Continue with Google" 登录为
+  `antigravity-oauth-token-unified`。
+- **标记文件决定读哪个槽位**：`~/.gemini/antigravity-unified-session`（空文件）存在时，agy 只读 unified 槽位，
+  忽略 legacy 槽位；不存在时只读 legacy 槽位。所以 `Finalize` 会按目标账号是否有 unified 槽位来创建或删除这个标记。
+- **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 会让 unified 槽位失效**：沙箱里会主动 unset 这个变量。
+- **系统 keyring 按用户共享，不按 HOME 区分**：在沙箱里，agy 有可能读到甚至覆盖 live 账号存在 keyring 里的 token。
+  agy 自己记录 keyring 超时后，会在一小时内只使用文件存储（`cache/antigravity-keyring-unavailable`，内容为 RFC3339
+  UTC 时间）。aisw 只在**沙箱内**写入这条记录，让沙箱只走文件存储；用户真实的 agy 状态不会被修改。
+- **额度查询**：用 `agy usage`，输出为 TSV 格式（`组 \t 标签 \t 剩余% \t 重置时间`）。
+
+## OpenAI Codex CLI 行为记录
+
+- **凭据位置**：`$CODEX_HOME/auth.json`。`CODEX_HOME` 是官方支持的环境变量，所以沙箱只需要设置它，不需要改 `HOME`。
+- **沙箱配置**：沙箱里的 `config.toml` 只有一行 `cli_auth_credentials_store = "file"`。不复制用户的配置，以免启动
+  MCP server、hook 等。
+- **额度查询**：通过官方 `codex app-server`（stdio JSON-RPC，每行一个 JSON）依次调用 `initialize`、`initialized`、
+  `account/read` 和 `account/rateLimits/read`。这和 Codex IDE 扩展使用的是同一个官方接口。`usedPercent` 会换算成
+  剩余百分比。结束时先关闭 stdin，让 app-server 自己退出，保证刷新中的 token 能完整写盘；10 秒内没有退出才 kill。
+- **身份识别**：在本地解码 `tokens.id_token` 的 JWT payload，取 `email`、`chatgpt_plan_type`，以及
+  `tokens.account_id`。只用来标注账号，不做任何安全判断。
+- **refresh token 会轮换**：这正是 "sync live → 存储" 和 "live 账号在 live 环境中查询" 这两条规则存在的原因。
+
+## 给集成方（Paseo 插件等）
+
+所有命令都支持 `--json`。出错时输出 `{"error": "..."}`，退出码为 1。主要输出结构：
+
+- `list` / `current`：`{"accounts":[{"provider","name","active","slots","email","account_id","kind","plan"}]}`
+- `usage`：`{"results":[{"provider","name","active","email","plan","windows":[{"group","label","remaining_percent","resets_at"}],"notes","error"}]}`
+- `use` / `add` / `save`：`{"result":"switched to","account":{...}}`
+- `doctor`：`{"store": "...", "checks":[{"provider","binary","warnings":[]}]}`
