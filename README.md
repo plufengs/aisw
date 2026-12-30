@@ -85,8 +85,9 @@ aisw/<provider>/.add-logs/<name>-<ts>/  # add 失败时保留的官方 CLI 日�
 
 [paseo-plugin/](paseo-plugin/) 是基于 aisw 的 Paseo 插件，它只调用 `aisw --json ...`，提供以下功能：
 
-- **AI 账号页面**：从侧边栏底部的钥匙图标进入，也可以作为工作区面板打开。可以查看所有账号的额度、切换 live 登录，以及在 Paseo 终端里添加账号。
-- **额度来源**：在 Paseo 的额度视图里增加 "aisw · Antigravity" 和 "aisw · OpenAI Codex"，只列出当前登录以外的账号（当前登录由 Paseo 自带的来源显示）。查询需要手动刷新，并逐个账号串行执行。
+- **快速面板**：点侧边栏底部的钥匙图标打开。所有账号（当前账号排最前，带别名、邮箱、套餐）一行一条、配紧凑额度条，点开看详情、单独查询或切换；当前账号额度不超过 30% 时图标显示角标。
+- **完整页面 / 工作区面板**：内容相同，另外可以添加账号（工作区面板里直接打开 Paseo 终端运行官方登录）。
+- **替代 Paseo 自带额度面板**：自带面板只显示当前登录。可以在它的设置（选择来源）里隐藏自带的 Antigravity / Codex 卡片，改用快速面板。是否同时在自带面板里列出其他账号由插件设置控制，默认关闭。
 
 ```bash
 paseo plugin install /path/to/aisw/paseo-plugin     # 本地目录安装，改代码后执行 paseo plugin reload aisw

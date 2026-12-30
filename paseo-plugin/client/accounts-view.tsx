@@ -18,6 +18,7 @@ import {
   type CachedUsage,
   type Snapshot,
 } from "../shared/contracts";
+import { windowLong, windowShort } from "../shared/format";
 import { aiswSettings } from "../shared/settings";
 import { messages } from "./i18n";
 
@@ -25,11 +26,36 @@ type T = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
 
 export const SNAPSHOT_KEY = ["aisw", "snapshot"] as const;
 
+/** Shared snapshot query; polls fast while checks are running. */
+export function useSnapshot(idleMs = 15000) {
+  const call = useRpc(snapshotRpc);
+  return useQuery({
+    queryKey: SNAPSHOT_KEY,
+    queryFn: () => call({}),
+    refetchInterval: (q) => {
+      const d = q.state.data as Snapshot | undefined;
+      return d && (d.refreshing || d.refreshQueue.length) ? 2000 : idleMs;
+    },
+  });
+}
+
+/** Lowest remaining percent over the live accounts' last readings. */
+export function liveMinRemaining(d: Snapshot | undefined): number | null {
+  if (!d) return null;
+  let min: number | null = null;
+  for (const a of d.accounts) {
+    if (!a.active) continue;
+    for (const w of d.usage[targetKey(a)]?.result.windows ?? []) {
+      if (w.remaining_percent != null) min = min == null ? w.remaining_percent : Math.min(min, w.remaining_percent);
+    }
+  }
+  return min;
+}
+
 function relTime(iso: string, now: number): string {
   const ms = Date.parse(iso) - now;
   if (!Number.isFinite(ms)) return iso;
-  const abs = Math.abs(ms);
-  const m = Math.round(abs / 60000);
+  const m = Math.round(Math.abs(ms) / 60000);
   const text = m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
   return ms >= 0 ? text : `${text} ago`;
 }
@@ -40,43 +66,63 @@ function useStyles(theme: PluginTheme, compact: boolean) {
     return {
       c,
       screen: { flex: 1, backgroundColor: c.surface0 },
-      content: { padding: compact ? 12 : 24, gap: 16, maxWidth: 880, width: "100%" as const, alignSelf: "center" as const },
+      content: { padding: compact ? 10 : 20, gap: 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
       row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
+      section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, overflow: "hidden" as const },
+      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingHorizontal: 12, paddingVertical: 9 },
       card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12, gap: 10 },
-      h1: { color: c.foreground, fontSize: 20, fontWeight: "600" as const },
-      h2: { color: c.foreground, fontSize: 15, fontWeight: "600" as const },
+      h1: { color: c.foreground, fontSize: 18, fontWeight: "600" as const },
+      h2: { color: c.foreground, fontSize: 14, fontWeight: "600" as const },
+      name: { color: c.foreground, fontSize: 13, fontWeight: "600" as const },
       text: { color: c.foreground, fontSize: 13 },
+      small: { color: c.foreground, fontSize: 11 },
       muted: { color: c.foregroundMuted, fontSize: 12 },
+      tiny: { color: c.foregroundMuted, fontSize: 11 },
       danger: { color: c.statusDanger, fontSize: 12 },
       warn: { color: c.statusWarning, fontSize: 12 },
-      account: { borderTopColor: c.border, borderTopWidth: 1, paddingTop: 10, gap: 6 },
-      badge: { backgroundColor: c.accent, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
-      badgeText: { color: c.accentForeground, fontSize: 11, fontWeight: "600" as const },
-      button: { backgroundColor: c.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
-      buttonText: { color: c.accentForeground, fontSize: 13, fontWeight: "500" as const },
-      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
-      ghostText: { color: c.foreground, fontSize: 13 },
-      bar: { height: 6, borderRadius: 3, backgroundColor: c.surface2, overflow: "hidden" as const, flex: 1 },
+      account: (live: boolean) => ({
+        borderTopColor: c.border,
+        borderTopWidth: 1,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        gap: 5,
+        backgroundColor: live ? c.surface2 : "transparent",
+      }),
+      dot: (live: boolean) => ({ width: 7, height: 7, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
+      badge: { backgroundColor: c.accent, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
+      badgeText: { color: c.accentForeground, fontSize: 10, fontWeight: "600" as const },
+      plan: { borderColor: c.border, borderWidth: 1, borderRadius: 5, paddingHorizontal: 5 },
+      button: { backgroundColor: c.accent, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
+      buttonText: { color: c.accentForeground, fontSize: 12, fontWeight: "500" as const },
+      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
+      ghostText: { color: c.foreground, fontSize: 12 },
+      bar: (w: number | "flex") => ({
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: c.border,
+        overflow: "hidden" as const,
+        ...(w === "flex" ? { flex: 1 } : { width: w }),
+      }),
       input: {
         color: c.foreground,
         borderColor: c.border,
         borderWidth: 1,
-        borderRadius: 8,
+        borderRadius: 7,
         paddingHorizontal: 10,
-        paddingVertical: 6,
-        minWidth: 160,
+        paddingVertical: 5,
+        minWidth: 140,
         flex: 1,
       },
       chip: (active: boolean) => ({
         borderColor: active ? c.accent : c.border,
         backgroundColor: active ? c.accent : "transparent",
         borderWidth: 1,
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
+        borderRadius: 7,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
       }),
-      chipText: (active: boolean) => ({ color: active ? c.accentForeground : c.foreground, fontSize: 13 }),
-      tone: (remaining: number | undefined) =>
+      chipText: (active: boolean) => ({ color: active ? c.accentForeground : c.foreground, fontSize: 12 }),
+      tone: (remaining: number | undefined | null) =>
         remaining == null ? c.foregroundMuted : remaining <= 10 ? c.statusDanger : remaining <= 30 ? c.statusWarning : c.statusSuccess,
     };
   }, [theme, compact]);
@@ -97,58 +143,116 @@ function Button({ s, label, onPress, ghost, disabled }: { s: Styles; label: stri
   );
 }
 
-function Quota({ s, t, entry, now }: { s: Styles; t: T; entry: CachedUsage | undefined; now: number }) {
-  if (!entry) return <Text style={s.muted}>{t("neverChecked")}</Text>;
-  const r = entry.result;
+function Bar({ s, pct, width }: { s: Styles; pct: number | undefined; width: number | "flex" }) {
   return (
-    <View style={{ gap: 4 }}>
-      {r.error ? <Text style={s.danger}>{r.error}</Text> : null}
-      {(r.windows ?? []).map((w) => {
-        const pct = w.remaining_percent;
-        return (
-          <View key={`${w.group}/${w.label}`} style={s.row}>
-            <Text style={[s.muted, { width: 210 }]} numberOfLines={1}>
-              {w.group === "Codex" ? w.label.replace(/ limit remaining$/i, "") : `${w.group} · ${w.label.replace(/ limit remaining$/i, "")}`}
-            </Text>
-            <View style={s.bar}>
-              <View style={{ width: `${pct ?? 0}%`, height: 6, backgroundColor: s.tone(pct) }} />
-            </View>
-            <Text style={[s.text, { width: 72, textAlign: "right" }]}>{pct == null ? "-" : t("remaining", { pct: `${Math.round(pct)}%` })}</Text>
-            <Text style={[s.muted, { width: 120 }]} numberOfLines={1}>
-              {w.resets_at ? t("resetsIn", { time: relTime(w.resets_at, now) }) : ""}
-            </Text>
-          </View>
-        );
-      })}
-      {(r.notes ?? []).map((n) => (
-        <Text key={n} style={s.muted}>
-          {n}
-        </Text>
-      ))}
-      <Text style={s.muted}>{t("lastChecked", { when: relTime(entry.fetchedAt, now) })}</Text>
+    <View style={s.bar(width)}>
+      <View style={{ width: `${Math.max(0, Math.min(100, pct ?? 0))}%`, height: 5, backgroundColor: s.tone(pct) }} />
     </View>
   );
 }
 
-function AccountRow({ s, t, a, entry, now, busy, onUse }: { s: Styles; t: T; a: Account; entry?: CachedUsage; now: number; busy: boolean; onUse(): void }) {
-  const meta = [a.email, a.kind, a.plan].filter(Boolean).join(" · ");
+/** One line of compact quota chips: "G5h ▮ 98%  Gwk ▮ 94% ...". */
+function QuotaChips({ s, a, entry }: { s: Styles; a: Account; entry: CachedUsage }) {
   return (
-    <View style={s.account}>
+    <View style={[s.row, { flexWrap: "wrap", columnGap: 12, rowGap: 3 }]}>
+      {(entry.result.windows ?? []).map((w) => (
+        <View key={`${w.group}/${w.label}`} style={[s.row, { gap: 4 }]}>
+          <Text style={s.tiny}>{windowShort(a.provider, w)}</Text>
+          <Bar s={s} pct={w.remaining_percent} width={28} />
+          <Text style={[s.small, { color: s.tone(w.remaining_percent) }]}>
+            {w.remaining_percent == null ? "-" : `${Math.round(w.remaining_percent)}%`}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function QuotaDetails({ s, t, a, entry, now, onCheck, checking }: {
+  s: Styles;
+  t: T;
+  a: Account;
+  entry: CachedUsage | undefined;
+  now: number;
+  onCheck(): void;
+  checking: boolean;
+}) {
+  return (
+    <View style={{ gap: 5, paddingTop: 4, paddingLeft: 15 }}>
+      {(entry?.result.windows ?? []).map((w) => (
+        <View key={`${w.group}/${w.label}`} style={s.row}>
+          <Text style={[s.muted, { width: 150 }]} numberOfLines={1}>
+            {windowLong(a.provider, w)}
+          </Text>
+          <Bar s={s} pct={w.remaining_percent} width="flex" />
+          <Text style={[s.small, { width: 64, textAlign: "right" }]}>
+            {w.remaining_percent == null ? "-" : t("remaining", { pct: `${Math.round(w.remaining_percent)}%` })}
+          </Text>
+          <Text style={[s.tiny, { width: 96 }]} numberOfLines={1}>
+            {w.resets_at ? t("resetsIn", { time: relTime(w.resets_at, now) }) : ""}
+          </Text>
+        </View>
+      ))}
+      {(entry?.result.notes ?? []).map((n) => (
+        <Text key={n} style={s.tiny}>
+          {n}
+        </Text>
+      ))}
       <View style={[s.row, { justifyContent: "space-between" }]}>
-        <View style={[s.row, { flexShrink: 1 }]}>
-          <Text style={s.h2}>{a.name}</Text>
+        <Text style={s.tiny}>{entry ? t("lastChecked", { when: relTime(entry.fetchedAt, now) }) : t("neverChecked")}</Text>
+        <Button s={s} ghost label={t("checkOne")} onPress={onCheck} disabled={checking} />
+      </View>
+    </View>
+  );
+}
+
+function AccountRow(props: {
+  s: Styles;
+  t: T;
+  a: Account;
+  entry?: CachedUsage;
+  now: number;
+  switching: boolean;
+  checking: boolean;
+  onUse(): void;
+  onCheck(): void;
+}) {
+  const { s, t, a, entry, now, switching, checking, onUse } = props;
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={s.account(a.active)}>
+      <View style={[s.row, { justifyContent: "space-between" }]}>
+        <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={[s.row, { flexShrink: 1, flexGrow: 1 }]}>
+          <View style={s.dot(a.active)} />
+          <Text style={s.name}>{a.name}</Text>
           {a.active ? (
             <View style={s.badge}>
               <Text style={s.badgeText}>{t("live")}</Text>
             </View>
           ) : null}
-          <Text style={s.muted} numberOfLines={1}>
-            {meta}
+          <Text style={[s.muted, { flexShrink: 1 }]} numberOfLines={1}>
+            {a.email ?? ""}
           </Text>
-        </View>
-        {a.active ? null : <Button s={s} label={t("use")} onPress={onUse} disabled={busy} ghost />}
+          {a.plan ? (
+            <View style={s.plan}>
+              <Text style={s.tiny}>{a.plan}</Text>
+            </View>
+          ) : null}
+          {checking ? <Text style={s.tiny}>…</Text> : null}
+          <Text style={s.tiny}>{open ? "▾" : "▸"}</Text>
+        </Pressable>
+        {a.active ? null : <Button s={s} label={t("use")} onPress={onUse} disabled={switching} ghost />}
       </View>
-      <Quota s={s} t={t} entry={entry} now={now} />
+      <Pressable onPress={() => setOpen(!open)} style={{ paddingLeft: 15, gap: 3 }}>
+        {entry?.result.error ? (
+          <Text style={s.danger} numberOfLines={open ? undefined : 1}>
+            {entry.result.error}
+          </Text>
+        ) : null}
+        {entry && !open ? <QuotaChips s={s} a={a} entry={entry} /> : null}
+        {!entry && !open ? <Text style={s.tiny}>{t("neverChecked")}</Text> : null}
+      </Pressable>
+      {open ? <QuotaDetails s={s} t={t} a={a} entry={entry} now={now} onCheck={props.onCheck} checking={checking} /> : null}
     </View>
   );
 }
@@ -202,13 +306,12 @@ function AddAccount({ s, t, snapshot, workspaceId }: { s: Styles; t: T; snapshot
   const command = [aiswPath, provider, "add", name || "<name>", ...extra].join(" ");
   return (
     <View style={s.card}>
-      <Text style={s.h2}>{t("addTitle")}</Text>
       <Text style={s.muted}>{t("addHint")}</Text>
       <View style={[s.row, { flexWrap: "wrap" }]}>
         {AISW_PROVIDERS.map((p) => (
           <Pressable key={p} accessibilityRole="button" onPress={() => setProvider(p)} style={s.chip(p === provider)}>
             <View style={s.row}>
-              <ProviderIcon provider={PASEO_PROVIDER[p]} size={14} color={p === provider ? s.c.accentForeground : s.c.foreground} />
+              <ProviderIcon provider={PASEO_PROVIDER[p]} size={13} color={p === provider ? s.c.accentForeground : s.c.foreground} />
               <Text style={s.chipText(p === provider)}>{PROVIDER_TITLE[p]}</Text>
             </View>
           </Pressable>
@@ -269,28 +372,26 @@ export interface AccountsViewProps {
   theme: PluginTheme;
   layout: { compact: boolean };
   workspaceId?: string;
+  /** "popover": compact quick view without the add form, with a link to the full page. */
+  variant?: "page" | "popover";
+  onOpenPage?(): void;
 }
 
-export function AccountsView({ theme, layout, workspaceId }: AccountsViewProps) {
+export function AccountsView({ theme, layout, workspaceId, variant = "page", onOpenPage }: AccountsViewProps) {
   const { t } = useTranslation(messages);
-  const s = useStyles(theme, layout.compact);
+  const popover = variant === "popover";
+  const s = useStyles(theme, layout.compact || popover);
   const toast = useToast();
   const qc = useQueryClient();
-  const snapshotCall = useRpc(snapshotRpc);
   const refreshCall = useRpc(refreshUsageRpc);
   const useCall = useRpc(useAccountRpc);
   const [confirm, setConfirm] = useState<Account | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState(false);
 
-  const snap = useQuery({
-    queryKey: SNAPSHOT_KEY,
-    queryFn: () => snapshotCall({}),
-    refetchInterval: (q) => {
-      const d = q.state.data as Snapshot | undefined;
-      return d && (d.refreshing || d.refreshQueue.length) ? 2000 : 15000;
-    },
-  });
+  const snap = useSnapshot();
   const refresh = useMutation({
-    mutationFn: () => refreshCall({}),
+    mutationFn: (targets?: { provider: AiswProvider; name: string }[]) => refreshCall(targets ? { targets } : {}),
     onSettled: () => qc.invalidateQueries({ queryKey: SNAPSHOT_KEY }),
   });
   const switchTo = useMutation({
@@ -304,21 +405,23 @@ export function AccountsView({ theme, layout, workspaceId }: AccountsViewProps) 
 
   const data = snap.data;
   const now = Date.now();
-  const busy = !!(data?.refreshing || data?.refreshQueue.length);
+  const pending = new Set([...(data?.refreshQueue ?? []), ...(data?.refreshing ? [data.refreshing] : [])]);
+  const busy = pending.size > 0;
   const warnings = (data?.checks ?? []).flatMap((c) => c.warnings.map((w) => `${c.provider}: ${w}`));
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={s.content}>
+    <ScrollView style={[s.screen, popover ? { maxHeight: 560 } : null]} contentContainerStyle={s.content}>
       <View style={[s.row, { justifyContent: "space-between", flexWrap: "wrap" }]}>
         <Text style={s.h1}>{t("title")}</Text>
         <View style={s.row}>
           {busy ? (
-            <Text style={s.muted}>
+            <Text style={s.tiny} numberOfLines={1}>
               {data?.refreshing ? t("refreshing", { target: data.refreshing }) : ""}
               {data && data.refreshQueue.length ? ` · ${t("queued", { count: data.refreshQueue.length })}` : ""}
             </Text>
           ) : null}
-          <Button s={s} label={t("refreshAll")} onPress={() => refresh.mutate()} disabled={busy || refresh.isPending} />
+          <Button s={s} label={t("refreshAll")} onPress={() => refresh.mutate(undefined)} disabled={busy || refresh.isPending} />
+          {popover && onOpenPage ? <Button s={s} ghost label={t("openPage")} onPress={onOpenPage} /> : null}
         </View>
       </View>
 
@@ -329,7 +432,6 @@ export function AccountsView({ theme, layout, workspaceId }: AccountsViewProps) 
         </View>
       ) : null}
       {snap.error ? <Text style={s.danger}>{(snap.error as Error).message}</Text> : null}
-
       {warnings.length ? (
         <View style={s.card}>
           <Text style={s.h2}>{t("warnings")}</Text>
@@ -342,32 +444,51 @@ export function AccountsView({ theme, layout, workspaceId }: AccountsViewProps) 
       ) : null}
 
       {AISW_PROVIDERS.map((p) => {
-        const accounts = (data?.accounts ?? []).filter((a) => a.provider === p);
+        const accounts = (data?.accounts ?? [])
+          .filter((a) => a.provider === p)
+          .sort((x, y) => Number(y.active) - Number(x.active) || x.name.localeCompare(y.name));
+        const isCollapsed = collapsed[p] ?? false;
         return (
-          <View key={p} style={s.card}>
-            <View style={s.row}>
-              <ProviderIcon provider={PASEO_PROVIDER[p]} size={16} />
+          <View key={p} style={s.section}>
+            <Pressable accessibilityRole="button" onPress={() => setCollapsed({ ...collapsed, [p]: !isCollapsed })} style={s.sectionHead}>
+              <ProviderIcon provider={PASEO_PROVIDER[p]} size={15} />
               <Text style={s.h2}>{PROVIDER_TITLE[p]}</Text>
-            </View>
-            {accounts.length === 0 && data ? <Text style={s.muted}>{t("noAccounts", { provider: p })}</Text> : null}
-            {accounts.map((a) => (
-              <AccountRow
-                key={a.name}
-                s={s}
-                t={t}
-                a={a}
-                entry={data?.usage[targetKey(a)]}
-                now={now}
-                busy={switchTo.isPending}
-                onUse={() => setConfirm(a)}
-              />
-            ))}
+              <Text style={s.tiny}>{t("accountsCount", { count: accounts.length })}</Text>
+              <View style={{ flex: 1 }} />
+              <Text style={s.tiny}>{isCollapsed ? "▸" : "▾"}</Text>
+            </Pressable>
+            {!isCollapsed && accounts.length === 0 && data ? (
+              <Text style={[s.muted, { paddingHorizontal: 12, paddingBottom: 10 }]}>{t("noAccounts", { provider: p })}</Text>
+            ) : null}
+            {!isCollapsed
+              ? accounts.map((a) => (
+                  <AccountRow
+                    key={a.name}
+                    s={s}
+                    t={t}
+                    a={a}
+                    entry={data?.usage[targetKey(a)]}
+                    now={now}
+                    switching={switchTo.isPending}
+                    checking={pending.has(targetKey(a))}
+                    onUse={() => setConfirm(a)}
+                    onCheck={() => refresh.mutate([{ provider: a.provider, name: a.name }])}
+                  />
+                ))
+              : null}
           </View>
         );
       })}
 
-      <AddAccount s={s} t={t} snapshot={data} workspaceId={workspaceId} />
-      <Text style={s.muted}>{t("safety")}</Text>
+      {popover ? null : (
+        <>
+          <View style={s.row}>
+            <Button s={s} ghost label={`${adding ? "−" : "+"} ${t("addAccount")}`} onPress={() => setAdding(!adding)} />
+          </View>
+          {adding ? <AddAccount s={s} t={t} snapshot={data} workspaceId={workspaceId} /> : null}
+        </>
+      )}
+      <Text style={s.tiny}>{t("safety")}</Text>
 
       <Modal title={t("switchTitle")} open={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
         <Modal.Content>

@@ -1,10 +1,10 @@
-import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginPopoverProps, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { SettingsInput, SettingsSection, SidebarFooterIcon } from "@getpaseo/plugin/client/ui";
+import { SettingsInput, SettingsSection, SettingsSwitch, SidebarFooterIcon } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import { AccountsView } from "./client/accounts-view";
+import { AccountsView, liveMinRemaining, useSnapshot } from "./client/accounts-view";
 import { messages } from "./client/i18n";
 import { aiswSettings } from "./shared/settings";
 
@@ -15,13 +15,43 @@ function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-function SidebarIcon({ currentScreen, openScreen }: PluginSidebarItemProps) {
+function QuickView({ theme, layout, close, openScreen }: PluginPopoverProps) {
   return (
-    <SidebarFooterIcon
-      icon={ICON}
-      active={currentScreen?.screenId === "accounts"}
-      onPress={() => openScreen({ screenId: "accounts" })}
-    />
+    <Providers>
+      <View style={{ width: layout.compact ? undefined : 560 }}>
+        <AccountsView
+          theme={theme}
+          layout={layout}
+          variant="popover"
+          onOpenPage={() => {
+            close();
+            openScreen({ screenId: "accounts" });
+          }}
+        />
+      </View>
+    </Providers>
+  );
+}
+
+/** Footer key icon: opens the quick view; badge warns when a live account runs low. */
+function SidebarIconInner({ currentScreen, openPopover }: PluginSidebarItemProps) {
+  const { t } = useTranslation(messages);
+  const snap = useSnapshot(60_000);
+  const min = liveMinRemaining(snap.data);
+  const badge =
+    min != null && min <= 30
+      ? { text: `${Math.round(min)}%`, tone: min <= 10 ? ("danger" as const) : ("warning" as const), accessibilityLabel: t("lowQuota", { pct: `${Math.round(min)}%` }) }
+      : undefined;
+  return (
+    <SidebarFooterIcon icon={ICON} active={currentScreen?.screenId === "accounts"} badge={badge} onPress={() => openPopover(QuickView)} />
+  );
+}
+
+function SidebarIcon(props: PluginSidebarItemProps) {
+  return (
+    <Providers>
+      <SidebarIconInner {...props} />
+    </Providers>
   );
 }
 
@@ -40,6 +70,13 @@ function SettingsView({ theme }: PluginSurfaceProps) {
           placeholder="aisw"
           error={settings.saveError}
           onChangeText={(text) => void settings.save({ ...values, aiswPath: text.trim() || "aisw" }, revision)}
+        />
+        <SettingsSwitch
+          label={t("showInUsagePanel")}
+          hint={t("showInUsagePanelHint")}
+          value={values.showInUsagePanel}
+          disabled={settings.saving}
+          onValueChange={(v) => void settings.save({ ...values, showInUsagePanel: v }, revision)}
         />
       </SettingsSection>
     </View>

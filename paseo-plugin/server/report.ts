@@ -1,6 +1,7 @@
 import type { UsageAccount, UsageBalance, UsageDetail, UsageReport, UsageWindow } from "@getpaseo/plugin/server/usage";
 import type { Account, AiswProvider, AiswWindow, UsageResult } from "../shared/contracts";
 import { PASEO_PROVIDER } from "../shared/contracts";
+import { groupShort, isPlainCodex, period } from "../shared/format";
 
 /** Same thresholds as Paseo's toneFromUsedPct, kept local so this module is pure. */
 export function toneFor(usedPct: number | null | undefined): UsageWindow["tone"] {
@@ -19,35 +20,9 @@ function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "limit";
 }
 
-interface Period {
-  label: string;
-  short: string;
-  seconds?: number;
-}
-
-function period(label: string): Period {
-  const l = label.replace(/\s*limit remaining$/i, "").trim();
-  if (/week/i.test(l)) return { label: "Weekly", short: "wk", seconds: 7 * 86400 };
-  if (/^five hour$/i.test(l)) return { label: "5 hour", short: "5h", seconds: 5 * 3600 };
-  let m = /^(\d+)h$/i.exec(l);
-  if (m) return { label: `${m[1]} hour`, short: `${m[1]}h`, seconds: Number(m[1]) * 3600 };
-  m = /^(\d+)d$/i.exec(l);
-  if (m) return { label: `${m[1]} day`, short: `${m[1]}d`, seconds: Number(m[1]) * 86400 };
-  m = /^(\d+)m$/i.exec(l);
-  if (m) return { label: `${m[1]} min`, short: `${m[1]}m`, seconds: Number(m[1]) * 60 };
-  return { label: l || label, short: "" };
-}
-
-function groupShort(group: string): string {
-  const g = group.toLowerCase();
-  if (g.startsWith("gemini")) return "G";
-  if (g.startsWith("claude")) return "C";
-  return group.slice(0, 1).toUpperCase();
-}
-
 export function toUsageWindow(provider: AiswProvider, w: AiswWindow): UsageWindow {
   const p = period(w.label);
-  const plainCodex = provider === "codex" && w.group === "Codex";
+  const plainCodex = isPlainCodex(provider, w);
   const remaining = w.remaining_percent;
   const used = remaining == null ? null : Math.max(0, Math.min(100, 100 - remaining));
   return {

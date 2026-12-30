@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,30 @@ import type { Account, Target, UsageResult } from "../shared/contracts";
 import { AiswCli } from "../server/cli";
 import { accountKey, discoverAccounts, toUsageAccount, toUsageReport, toUsageWindow } from "../server/report";
 import { AiswState } from "../server/state";
+import { windowLong, windowShort } from "../shared/format";
+
+test("compact and long window names", () => {
+  const g5 = { group: "Gemini Models", label: "Five Hour Limit Remaining" };
+  const cwk = { group: "Claude and GPT models", label: "Weekly Limit Remaining" };
+  const c5 = { group: "Codex", label: "5h limit remaining" };
+  assert.deepEqual([windowShort("agy", g5), windowShort("agy", cwk), windowShort("codex", c5)], ["G5h", "Cwk", "5h"]);
+  assert.deepEqual([windowLong("agy", g5), windowLong("agy", cwk), windowLong("codex", c5)], ["Gemini · 5 hour", "Claude/GPT · Weekly", "5 hour"]);
+});
+
+test("readings persist across restarts and are pruned with their accounts", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "aisw-cache-")), "sub", "usage-cache.json");
+  const f = fakeCli();
+  const st = new AiswState(f.cli, file);
+  await st.fetchNow({ provider: "agy", name: "a" });
+  await st.fetchNow({ provider: "agy", name: "gone" });
+  assert.ok(existsSync(file));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const again = new AiswState(fakeCli().cli, file);
+  assert.deepEqual([...again.usage.keys()].sort(), ["agy/a", "agy/gone"]);
+  await again.listAccounts(); // fake list has agy/a and codex/b only
+  assert.deepEqual([...again.usage.keys()], ["agy/a"]);
+  assert.deepEqual([...new AiswState(fakeCli().cli, file).usage.keys()], ["agy/a"]);
+});
 
 test("agy windows get group-qualified ids, labels and durations", () => {
   const w = toUsageWindow("agy", {

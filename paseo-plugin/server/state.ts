@@ -1,5 +1,8 @@
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { z } from "zod";
 import type { Account, CachedUsage, Snapshot, Target, UsageResult } from "../shared/contracts";
-import { targetKey } from "../shared/contracts";
+import { cachedUsageSchema, targetKey } from "../shared/contracts";
 import type { AiswCli } from "./cli";
 
 const LIST_TTL_MS = 5_000;
@@ -26,7 +29,45 @@ export class AiswState {
   private accounts: { at: number; value: Account[] } | null = null;
   private listing: Promise<Account[]> | null = null;
 
-  constructor(private readonly cli: AiswCli) {}
+  constructor(
+    private readonly cli: AiswCli,
+    /** Optional JSON file keeping the last readings across daemon restarts (quota data only, no credentials). */
+    private readonly persistPath?: string,
+  ) {
+    if (!persistPath) return;
+    try {
+      const saved = z.record(z.string(), cachedUsageSchema).parse(JSON.parse(readFileSync(persistPath, "utf8")));
+      for (const [k, v] of Object.entries(saved)) this.usage.set(k, v);
+    } catch {
+      // missing or unreadable: start empty
+    }
+  }
+
+  private persist() {
+    if (!this.persistPath) return;
+    try {
+      mkdirSync(dirname(this.persistPath), { recursive: true, mode: 0o700 });
+      const tmp = `${this.persistPath}.tmp`;
+      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.usage)), { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameSync(tmp, this.persistPath);
+    } catch {
+      // best effort
+    }
+  }
+
+  /** Drop readings of accounts that no longer exist. */
+  private prune(accounts: Account[]) {
+    const keep = new Set(accounts.map(targetKey));
+    let changed = false;
+    for (const k of [...this.usage.keys()]) {
+      if (!keep.has(k) && this.refreshing !== k) {
+        this.usage.delete(k);
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
+  }
 
   /** Saved accounts (single-flight, briefly cached; served from cache while a check runs). */
   async listAccounts(): Promise<Account[]> {
@@ -37,6 +78,7 @@ export class AiswState {
         .list()
         .then((value) => {
           this.accounts = { at: Date.now(), value };
+          this.prune(value);
           return value;
         })
         .finally(() => {
@@ -121,6 +163,7 @@ export class AiswState {
         }
         if (this.disposed) break;
         this.usage.set(key, entry);
+        this.persist();
         for (const w of this.waiters.get(key) ?? []) w.resolve(entry);
         this.waiters.delete(key);
       }

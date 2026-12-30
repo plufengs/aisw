@@ -6,7 +6,7 @@ type Handler = (input: unknown, ctx: unknown) => unknown;
 const handlers = new Map<string, Handler>();
 const sources: any[] = [];
 const server: any = {
-  registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { aiswPath: process.env.AISW_BIN || "aisw" } }), subscribe: () => () => {} }),
+  registerSettings: () => ({ read: async () => ({ status: "ready", revision: "1", values: { aiswPath: process.env.AISW_BIN || "aisw", showInUsagePanel: process.env.SHOW !== "0" } }), subscribe: () => () => {} }),
   handle: (contract: { name: string }, h: Handler) => handlers.set(contract.name, h),
   registerUsageSource: (s: unknown) => sources.push(s),
 };

@@ -36,6 +36,13 @@ const en = {
   aiswPath: "aisw path",
   aiswPathHint: "Executable on the daemon host. A bare name is looked up on the daemon's PATH.",
   open: "Open",
+  openPage: "Open full page",
+  addAccount: "Add account",
+  checkOne: "Check this account",
+  accountsCount: "{{count}} accounts",
+  showInUsagePanel: "Show saved accounts in Paseo's usage panel",
+  showInUsagePanelHint: "Off by default. Paseo's own usage sources already show the live logins; this panel is the full view.",
+  lowQuota: "{{pct}} left on the live account",
 };
 
 export const messages = defineTranslations({
@@ -77,6 +84,13 @@ export const messages = defineTranslations({
       aiswPath: "aisw 路径",
       aiswPathHint: "daemon 所在机器上的可执行文件。只写名字时按 daemon 的 PATH 查找。",
       open: "打开",
+      openPage: "打开完整页面",
+      addAccount: "添加账号",
+      checkOne: "查询这个账号",
+      accountsCount: "{{count}} 个账号",
+      showInUsagePanel: "在 Paseo 额度面板中显示已保存的账号",
+      showInUsagePanelHint: "默认关闭。Paseo 自带的额度来源已经显示当前登录，完整信息看这个面板。",
+      lowQuota: "当前账号仅剩 {{pct}}",
     },
   },
 });

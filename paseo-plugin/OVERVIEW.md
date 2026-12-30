@@ -2,16 +2,19 @@ aisw accounts lets you see and switch between several Antigravity (`agy`) and Op
 
 ## What it adds
 
-- **AI accounts screen** (sidebar footer key icon), also available as a workspace panel. It lists saved accounts per provider, marks the live login, shows each account's quota windows, and switches the live login after a confirmation.
-- **Usage sources** named "aisw · Antigravity" and "aisw · OpenAI Codex" in Paseo's usage view. They list the saved accounts that are not live; Paseo's built-in Antigravity and Codex sources already show the live login, so it is not repeated.
-- **Add account**: from the workspace panel, opens a Paseo terminal that runs the official sign-in (`agy`, or `codex login`, optionally with device code) in an isolated home. From the screen it shows the command to run.
-- **Settings**: the aisw executable path (default `aisw` on the daemon's PATH).
+- **Quick view** from the key icon in the sidebar footer. It shows every saved account, the live one first with its alias, email and plan, with compact quota bars per account. Select an account to expand reset times and notes, check it again, or switch to it. The icon shows a warning badge when a live account has 30% or less left in any window.
+- **Full page and workspace panel** with the same list plus adding accounts. From the workspace panel, Add account opens a Paseo terminal that runs the official sign-in (`agy`, or `codex login`, optionally with device code) in an isolated home. From the full page it shows the command to run.
+- **Settings**: the aisw executable path, and whether to also list saved accounts in Paseo's built-in usage panel (off by default).
+
+## Using it instead of Paseo's usage panel
+
+Paseo's built-in usage panel only knows the live logins. The quick view covers them and every other saved account, so you can hide the built-in Antigravity and Codex cards with the usage panel's settings (choose sources) and use the key icon instead. Plugins cannot remove the built-in panel themselves.
 
 ## How it works and what it touches
 
-The plugin only runs `aisw --json ...` on the daemon host. aisw copies the official CLIs' local login files between a private store and the live home, and asks the official CLIs themselves for quota (`agy usage`, `codex app-server`). Neither the plugin nor aisw calls vendor APIs, sends data anywhere, or reads credentials into Paseo.
+The plugin only runs `aisw --json ...` on the daemon host. aisw copies the official CLIs' local login files between a private store and the live home, and asks the official CLIs themselves for quota (`agy usage`, `codex app-server`). Neither the plugin nor aisw calls vendor APIs, sends data anywhere, or reads credentials into Paseo. The last quota readings (no credentials) are kept in the daemon's plugin data folder so they survive restarts.
 
-Quota checks are manual (select Refresh or Check quotas) and run one account at a time. A reading from the last minute is reused. The plugin never switches accounts on its own.
+Quota checks are manual (Check quotas, or Check this account) and run one account at a time. A reading from the last minute is reused. The plugin never switches accounts on its own.
 
 ## Limits
 
