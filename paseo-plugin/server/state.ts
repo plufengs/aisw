@@ -141,6 +141,11 @@ export class AiswState {
     });
   }
 
+  /** Forget the cached account list (an account was added outside `use`). */
+  invalidateAccounts() {
+    this.accounts = null;
+  }
+
   async use(t: Target): Promise<Account> {
     const account = await this.cli.use(t);
     this.accounts = null; // active flags changed

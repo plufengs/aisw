@@ -1,9 +1,10 @@
 import type { PluginClientContext, PluginSidebarItemProps, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { Modal, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, ProviderIcon, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Modal as RNModal, Pressable, Text, View, useWindowDimensions } from "react-native";
+import type { PluginTheme } from "@getpaseo/plugin";
 import { AccountsView, fmtPct, useDisplay, usePins, useSnapshot } from "./client/accounts-view";
 import { messages } from "./client/i18n";
 import { AISW_PROVIDERS, PASEO_PROVIDER, targetKey } from "./shared/contracts";
@@ -15,6 +16,56 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1 } } 
 
 function Providers({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+
+/**
+ * The AI accounts window, floating over the whole page like Paseo's usage window but sized for
+ * the list: up to 820 x 880 on wide screens, full screen on phones.
+ */
+function FloatingWindow({ open, onClose, theme, compact, title, children }: {
+  open: boolean;
+  onClose(): void;
+  theme: PluginTheme;
+  compact: boolean;
+  title: string;
+  children: ReactNode;
+}) {
+  const { width, height } = useWindowDimensions();
+  const c = theme.colors;
+  const w = compact ? width : Math.min(820, Math.round(width * 0.92));
+  const h = compact ? height : Math.min(880, Math.round(height * 0.88));
+  return (
+    <RNModal visible={open} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+        onPress={onClose}
+        style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" }}
+      >
+        <Pressable
+          onPress={() => {}}
+          style={{
+            width: w,
+            maxHeight: h,
+            backgroundColor: c.surface0,
+            borderColor: c.border,
+            borderWidth: compact ? 0 : 1,
+            borderRadius: compact ? 0 : 14,
+            overflow: "hidden",
+            cursor: "auto",
+          } as object}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, borderBottomColor: c.border, borderBottomWidth: 1 }}>
+            <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{title}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ padding: 4 }}>
+              <Icon name="X" size={18} color={c.foregroundMuted} />
+            </Pressable>
+          </View>
+          <View style={{ flexShrink: 1 }}>{children}</View>
+        </Pressable>
+      </Pressable>
+    </RNModal>
+  );
 }
 
 /**
@@ -42,11 +93,9 @@ function SidebarSummaryInner({ theme, layout }: PluginSidebarItemProps) {
   });
   const open = () => setWindowOpen(true);
   const floating = (
-    <Modal title={t("title")} open={windowOpen} onOpenChange={setWindowOpen}>
-      <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0 }}>
-        <AccountsView theme={theme} layout={layout} />
-      </Modal.Content>
-    </Modal>
+    <FloatingWindow open={windowOpen} onClose={() => setWindowOpen(false)} theme={theme} compact={layout.compact} title={t("title")}>
+      <AccountsView theme={theme} layout={layout} />
+    </FloatingWindow>
   );
   if (groups.length === 0)
     return (

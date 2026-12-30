@@ -96,3 +96,34 @@ export function targetKey(t: { provider: string; name: string }): string {
 
 /** Account names accepted by aisw (internal/store.ValidateName). */
 export const ACCOUNT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** An in-plugin sign-in run by the official CLI in an isolated home (via `aisw <provider> add`). */
+export const loginStateSchema = z.object({
+  id: z.string(),
+  provider: z.enum(AISW_PROVIDERS),
+  name: z.string(),
+  status: z.enum(["running", "succeeded", "failed", "cancelled"]),
+  /** Official CLI output (ANSI stripped), for the "show details" view. */
+  output: z.string(),
+  /** Sign-in link printed by the official CLI. */
+  url: z.string().optional(),
+  /** Codex device code to enter on the sign-in page. */
+  code: z.string().optional(),
+  /** Antigravity is waiting for the authorization code (or landing URL). */
+  needsCode: z.boolean(),
+  error: z.string().optional(),
+});
+export type LoginState = z.infer<typeof loginStateSchema>;
+
+export const loginStartRpc = defineRpc({
+  name: "aisw.login-start",
+  input: z.object({ provider: z.enum(AISW_PROVIDERS), name: z.string().regex(ACCOUNT_NAME_RE) }),
+  output: loginStateSchema,
+});
+export const loginStatusRpc = defineRpc({ name: "aisw.login-status", input: z.object({ id: z.string() }), output: loginStateSchema });
+export const loginInputRpc = defineRpc({
+  name: "aisw.login-input",
+  input: z.object({ id: z.string(), text: z.string().min(1).max(4096) }),
+  output: loginStateSchema,
+});
+export const loginCancelRpc = defineRpc({ name: "aisw.login-cancel", input: z.object({ id: z.string() }), output: loginStateSchema });

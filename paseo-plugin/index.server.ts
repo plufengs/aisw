@@ -1,12 +1,25 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { AISW_PROVIDERS, PASEO_PROVIDER, PROVIDER_TITLE, refreshUsageRpc, snapshotRpc, targetSchema, useAccountRpc } from "./shared/contracts";
+import {
+  AISW_PROVIDERS,
+  PASEO_PROVIDER,
+  PROVIDER_TITLE,
+  loginCancelRpc,
+  loginInputRpc,
+  loginStartRpc,
+  loginStatusRpc,
+  refreshUsageRpc,
+  snapshotRpc,
+  targetSchema,
+  useAccountRpc,
+} from "./shared/contracts";
 import { DEFAULT_SETTINGS, aiswSettings } from "./shared/settings";
 import { AiswCli } from "./server/cli";
 import { discoverAccounts, toUsageReport } from "./server/report";
 import { AiswState } from "./server/state";
 import { NativeUsageTakeover, type ConfigApi } from "./server/takeover";
+import { LoginManager } from "./server/login";
 
 const LIVE_MAX_AGE_MS = 10 * 60_000;
 
@@ -24,6 +37,13 @@ export default function contribute(server: PluginServerContext) {
   const cli = new AiswCli(async () => (await values()).aiswPath.trim() || "aisw");
   const state = new AiswState(cli, join(dataDir(), "usage-cache.json"));
   const takeover = new NativeUsageTakeover(join(dataDir(), "native-usage-replaced.json"));
+  const logins = new LoginManager(
+    async () => (await values()).aiswPath.trim() || "aisw",
+    (provider, name) => {
+      state.invalidateAccounts();
+      void state.refresh([{ provider, name }]); // first reading for the new account
+    },
+  );
 
   server.handle(snapshotRpc, async (_input, ctx) => {
     const v = await values();
@@ -43,6 +63,11 @@ export default function contribute(server: PluginServerContext) {
     state.autoRefreshLive([account], LIVE_MAX_AGE_MS);
     return { account };
   });
+
+  server.handle(loginStartRpc, ({ provider, name }) => logins.start(provider, name));
+  server.handle(loginStatusRpc, ({ id }) => logins.status(id));
+  server.handle(loginInputRpc, ({ id, text }) => logins.input(id, text));
+  server.handle(loginCancelRpc, ({ id }) => logins.cancel(id));
 
   // Optional: list saved accounts that are not live in Paseo's built-in usage panel. Off by
   // default; the AI accounts panel is the full view. Each check runs the vendor's own CLI, so
@@ -66,5 +91,8 @@ export default function contribute(server: PluginServerContext) {
     });
   }
 
-  return () => state.dispose();
+  return () => {
+    logins.dispose();
+    state.dispose();
+  };
 }

@@ -1,14 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { openExternalUrl, useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon, ScrollView, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   ACCOUNT_NAME_RE,
   AISW_PROVIDERS,
   PASEO_PROVIDER,
   PROVIDER_TITLE,
+  loginCancelRpc,
+  loginInputRpc,
+  loginStartRpc,
+  loginStatusRpc,
   refreshUsageRpc,
   snapshotRpc,
   targetKey,
@@ -16,6 +20,7 @@ import {
   type Account,
   type AiswProvider,
   type CachedUsage,
+  type LoginState,
   type Snapshot,
 } from "../shared/contracts";
 import { CREDITS_PIN, creditsOf, pinKey, sortWindows, windowLong, windowShort } from "../shared/format";
@@ -79,42 +84,46 @@ type Pins = ReturnType<typeof usePins> & { allKeys: string[] };
 function useStyles(theme: PluginTheme, compact: boolean) {
   return useMemo(() => {
     const c = theme.colors;
+    const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" };
     return {
       c,
-      screen: { flex: 1, backgroundColor: c.surface0 },
-      content: { padding: compact ? 8 : 20, gap: compact ? 8 : 12, maxWidth: 920, width: "100%" as const, alignSelf: "center" as const },
-      row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8 },
-      section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, overflow: "hidden" as const },
-      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, paddingHorizontal: 10, paddingVertical: 7 },
-      card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12, gap: 10 },
+      content: { padding: compact ? 12 : 20, gap: 14 },
+      row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10 },
+      section: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 12, overflow: "hidden" as const },
+      sectionHead: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
+      card: { backgroundColor: c.surface1, borderColor: c.border, borderWidth: 1, borderRadius: 12, padding: 16, gap: 12 },
       h1: { color: c.foreground, fontSize: 18, fontWeight: "600" as const },
-      h2: { color: c.foreground, fontSize: 14, fontWeight: "600" as const },
-      name: { color: c.foreground, fontSize: 13, fontWeight: "600" as const },
-      text: { color: c.foreground, fontSize: 13 },
-      small: { color: c.foreground, fontSize: 11 },
-      muted: { color: c.foregroundMuted, fontSize: 12 },
-      tiny: { color: c.foregroundMuted, fontSize: 11 },
-      danger: { color: c.statusDanger, fontSize: 12 },
-      warn: { color: c.statusWarning, fontSize: 12 },
+      h2: { color: c.foreground, fontSize: 15, fontWeight: "600" as const },
+      name: { color: c.foreground, fontSize: 14, fontWeight: "600" as const },
+      text: { color: c.foreground, fontSize: 14 },
+      small: { color: c.foreground, fontSize: 13 },
+      muted: { color: c.foregroundMuted, fontSize: 13 },
+      tiny: { color: c.foregroundMuted, fontSize: 12 },
+      sub: { color: c.foregroundMuted, fontSize: 12, fontWeight: "600" as const },
+      danger: { color: c.statusDanger, fontSize: 13 },
+      warn: { color: c.statusWarning, fontSize: 13 },
+      mono: { ...mono, color: c.foreground, fontSize: 13 },
+      codeBox: { backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
+      bigCode: { ...mono, color: c.foreground, fontSize: 20, fontWeight: "600" as const, letterSpacing: 2 },
       account: (live: boolean) => ({
         borderTopColor: c.border,
         borderTopWidth: 1,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        gap: 3,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        gap: 6,
         backgroundColor: live ? c.surface2 : "transparent",
       }),
-      confirm: { flexDirection: "row" as const, alignItems: "center" as const, gap: 8, padding: 8, borderRadius: 8, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1 },
-      dot: (live: boolean) => ({ width: 7, height: 7, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
-      badge: { backgroundColor: c.accent, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
-      badgeText: { color: c.accentForeground, fontSize: 10, fontWeight: "600" as const },
-      plan: { borderColor: c.border, borderWidth: 1, borderRadius: 5, paddingHorizontal: 5 },
-      button: { backgroundColor: c.accent, borderRadius: 7, paddingHorizontal: 10, paddingVertical: 4 },
-      buttonText: { color: c.accentForeground, fontSize: 12, fontWeight: "500" as const },
-      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
-      ghostText: { color: c.foreground, fontSize: 12 },
+      confirm: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, padding: 10, borderRadius: 8, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1 },
+      dot: (live: boolean) => ({ width: 8, height: 8, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
+      badge: { backgroundColor: c.accent, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
+      badgeText: { color: c.accentForeground, fontSize: 12, fontWeight: "600" as const },
+      plan: { borderColor: c.border, borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
+      button: { backgroundColor: c.accent, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 7 },
+      buttonText: { color: c.accentForeground, fontSize: 13, fontWeight: "600" as const },
+      ghost: { borderColor: c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 },
+      ghostText: { color: c.foreground, fontSize: 13 },
       bar: (w: number | "flex") => ({
-        height: 5,
+        height: 6,
         borderRadius: 3,
         backgroundColor: c.border,
         overflow: "hidden" as const,
@@ -122,23 +131,24 @@ function useStyles(theme: PluginTheme, compact: boolean) {
       }),
       input: {
         color: c.foreground,
+        fontSize: 14,
         borderColor: c.border,
         borderWidth: 1,
-        borderRadius: 7,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        minWidth: 140,
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        minWidth: 160,
         flex: 1,
       },
       chip: (active: boolean) => ({
         borderColor: active ? c.accent : c.border,
         backgroundColor: active ? c.accent : "transparent",
         borderWidth: 1,
-        borderRadius: 7,
-        paddingHorizontal: 9,
-        paddingVertical: 4,
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
       }),
-      chipText: (active: boolean) => ({ color: active ? c.accentForeground : c.foreground, fontSize: 12 }),
+      chipText: (active: boolean) => ({ color: active ? c.accentForeground : c.foreground, fontSize: 13 }),
       tone: (remaining: number | undefined | null) =>
         remaining == null ? c.foregroundMuted : remaining <= 10 ? c.statusDanger : remaining <= 30 ? c.statusWarning : c.statusSuccess,
     };
@@ -187,7 +197,7 @@ function QuotaInline({ s, a, entry, display }: { s: Styles; a: Account; entry: C
 function PinButton({ s, t, pinned, onPress }: { s: Styles; t: T; pinned: boolean; onPress(): void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={pinned ? t("unpin") : t("pin")} onPress={onPress} style={{ padding: 2 }}>
-      <Icon name="Pin" size={13} color={pinned ? s.c.foreground : s.c.border} />
+      <Icon name="Pin" size={15} color={pinned ? s.c.foreground : s.c.border} />
     </Pressable>
   );
 }
@@ -206,21 +216,21 @@ function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }:
 }) {
   const credits = creditsOf(entry?.result.notes);
   return (
-    <View style={{ gap: 5, paddingTop: 4, paddingLeft: 15 }}>
+    <View style={{ gap: 8, paddingTop: 6, paddingLeft: 18 }}>
       {sortWindows(entry?.result.windows ?? []).map((w) => {
         const key = pinKey(a.provider, w);
         return (
           <View key={key} style={s.row}>
-            <Text style={[s.muted, { width: 150 }]} numberOfLines={1}>
+            <Text style={[s.muted, { width: 190 }]} numberOfLines={1}>
               {windowLong(a.provider, w)}
             </Text>
             <Bar s={s} pct={display === "used" && w.remaining_percent != null ? 100 - w.remaining_percent : w.remaining_percent} tonePct={w.remaining_percent} width="flex" />
-            <Text style={[s.small, { width: 70, textAlign: "right" }]}>
+            <Text style={[s.small, { width: 86, textAlign: "right" }]}>
               {w.remaining_percent == null
                 ? "-"
                 : t(display === "used" ? "used" : "remaining", { pct: fmtPct(w.remaining_percent, display) })}
             </Text>
-            <Text style={[s.tiny, { width: 96 }]} numberOfLines={1}>
+            <Text style={[s.tiny, { width: 130 }]} numberOfLines={1}>
               {w.resets_at ? t("resetsIn", { time: relTime(w.resets_at, now) }) : ""}
             </Text>
             {pins ? <PinButton s={s} t={t} pinned={pins.isPinned(key)} onPress={() => pins.toggle(key, pins.allKeys)} /> : null}
@@ -332,64 +342,183 @@ function AccountRow(props: {
   );
 }
 
+function CommandLine({ s, t, command }: { s: Styles; t: T; command: string }) {
+  const toast = useToast();
+  return (
+    <View style={[s.row, s.codeBox]}>
+      <Text selectable style={[s.mono, { flex: 1 }]}>
+        {command}
+      </Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={t("copyCommand")} onPress={() => copyText(command).then(() => toast.show(t("copied"), { variant: "success" }))}>
+        <Icon name="Copy" size={14} color={s.c.foregroundMuted} />
+      </Pressable>
+    </View>
+  );
+}
+
+/** Sign-in driven from the window: the official CLI runs in an isolated home via aisw. */
 function AddAccount({ s, t, snapshot }: { s: Styles; t: T; snapshot: Snapshot | undefined }) {
   const settings = useSettings(aiswSettings);
   const toast = useToast();
+  const qc = useQueryClient();
+  const start = useRpc(loginStartRpc);
+  const status = useRpc(loginStatusRpc);
+  const input = useRpc(loginInputRpc);
+  const cancel = useRpc(loginCancelRpc);
   const [provider, setProvider] = useState<AiswProvider>("agy");
   const [name, setName] = useState("");
-  const [deviceAuth, setDeviceAuth] = useState(false);
+  const [code, setCode] = useState("");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
+  const [busy, setBusy] = useState(false);
   const aiswPath = (settings.status === "ready" && settings.values.aiswPath.trim()) || "aisw";
   const taken = snapshot?.accounts.some((a) => a.provider === provider && a.name === name) ?? false;
   const valid = ACCOUNT_NAME_RE.test(name) && !taken;
-  const extra = provider === "codex" && deviceAuth ? ["--", "--device-auth"] : [];
-  const command = [aiswPath, provider, "add", name || "<name>", ...extra].join(" ");
+
+  const login = useQuery({
+    queryKey: ["aisw", "login", sessionId],
+    queryFn: () => status({ id: sessionId! }),
+    enabled: !!sessionId,
+    refetchInterval: (q) => ((q.state.data as LoginState | undefined)?.status === "running" || !q.state.data ? 1500 : false),
+  });
+  const st = login.data;
+  const running = st?.status === "running";
+  const lastStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (st?.status === "succeeded" && lastStatus.current !== "succeeded") {
+      toast.show(t("added", { name: st.name }), { variant: "success" });
+      void qc.invalidateQueries({ queryKey: SNAPSHOT_KEY });
+    }
+    lastStatus.current = st?.status;
+  }, [st?.status, st?.name, qc, t, toast]);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const begin = () =>
+    run(async () => {
+      const r = await start({ provider, name });
+      setDetails(false);
+      setCode("");
+      setSessionId(r.id);
+      qc.setQueryData(["aisw", "login", r.id], r);
+    });
+  const reset = () => {
+    setSessionId(null);
+    setName("");
+    setCode("");
+  };
+
   return (
     <View style={s.card}>
-      <Text style={s.muted}>{t("addHint")}</Text>
-      <View style={[s.row, { flexWrap: "wrap" }]}>
-        {AISW_PROVIDERS.map((p) => (
-          <Pressable key={p} accessibilityRole="button" onPress={() => setProvider(p)} style={s.chip(p === provider)}>
-            <View style={s.row}>
-              <ProviderIcon provider={PASEO_PROVIDER[p]} size={13} color={p === provider ? s.c.accentForeground : s.c.foreground} />
-              <Text style={s.chipText(p === provider)}>{PROVIDER_TITLE[p]}</Text>
-            </View>
-          </Pressable>
-        ))}
-        <TextInput
-          accessibilityLabel={t("accountName")}
-          value={name}
-          onChangeText={(v: string) => setName(v.trim())}
-          placeholder={t("namePlaceholder")}
-          placeholderTextColor={s.c.foregroundMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={s.input}
-        />
-      </View>
-      {name && !valid ? <Text style={s.danger}>{taken ? t("nameTaken") : t("nameInvalid")}</Text> : null}
-      {provider === "codex" ? (
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: deviceAuth }} onPress={() => setDeviceAuth(!deviceAuth)} style={s.row}>
-          <Text style={s.text}>{deviceAuth ? "☑" : "☐"}</Text>
-          <Text style={s.text}>{t("deviceAuth")}</Text>
-        </Pressable>
-      ) : null}
-      {(
-        <View style={{ gap: 6 }}>
-          <Text style={s.muted}>{t("runInTerminal")}</Text>
-          <View style={s.row}>
-            <Text selectable style={[s.text, { fontFamily: "monospace", flex: 1 }]}>
-              {command}
-            </Text>
-            <Button
-              s={s}
-              ghost
-              label={t("copyCommand")}
-              disabled={!valid}
-              onPress={() => copyText(command).then(() => toast.show(t("copied"), { variant: "success" }))}
+      <Text style={s.h2}>{t("addTitle")}</Text>
+      {!st || st.status === "succeeded" ? (
+        <>
+          {st?.status === "succeeded" ? <Text style={[s.text, { color: s.c.statusSuccess }]}>{t("added", { name: st.name })}</Text> : null}
+          <View style={[s.row, { flexWrap: "wrap" }]}>
+            {AISW_PROVIDERS.map((p) => (
+              <Pressable key={p} accessibilityRole="button" onPress={() => setProvider(p)} style={s.chip(p === provider)}>
+                <View style={s.row}>
+                  <ProviderIcon provider={PASEO_PROVIDER[p]} size={14} color={p === provider ? s.c.accentForeground : s.c.foreground} />
+                  <Text style={s.chipText(p === provider)}>{PROVIDER_TITLE[p]}</Text>
+                </View>
+              </Pressable>
+            ))}
+            <TextInput
+              accessibilityLabel={t("accountName")}
+              value={name}
+              onChangeText={(v: string) => {
+                if (st) setSessionId(null);
+                setName(v.trim());
+              }}
+              placeholder={t("namePlaceholder")}
+              placeholderTextColor={s.c.foregroundMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={s.input}
             />
+            <Button s={s} label={t("signIn")} onPress={begin} disabled={!valid || busy} />
           </View>
+          {name && !valid ? <Text style={s.danger}>{taken ? t("nameTaken") : t("nameInvalid")}</Text> : null}
+          <Text style={s.muted}>{provider === "agy" ? t("signInHintAgy") : t("signInHintCodex")}</Text>
+        </>
+      ) : (
+        <View style={{ gap: 10 }}>
+          <View style={s.row}>
+            <ProviderIcon provider={PASEO_PROVIDER[st.provider]} size={14} />
+            <Text style={s.name}>{st.name}</Text>
+            <View style={{ flex: 1 }} />
+            {running ? <Button s={s} ghost label={t("cancel")} onPress={() => run(() => cancel({ id: st.id }).then(() => login.refetch()))} disabled={busy} /> : null}
+          </View>
+          {running && !st.url ? <Text style={s.muted}>{t("starting")}</Text> : null}
+          {st.url ? (
+            <View style={[s.row, { flexWrap: "wrap" }]}>
+              <Button s={s} label={t("openLink")} onPress={() => void openExternalUrl(st.url!)} disabled={!running} />
+              <Button s={s} ghost label={t("copyLink")} onPress={() => copyText(st.url!).then(() => toast.show(t("linkCopied"), { variant: "success" }))} />
+            </View>
+          ) : null}
+          {st.code && running ? (
+            <View style={s.row}>
+              <Text style={s.muted}>{t("oneTimeCode")}</Text>
+              <Text selectable style={s.bigCode}>
+                {st.code}
+              </Text>
+              <Button s={s} ghost label={t("copyCode")} onPress={() => copyText(st.code!).then(() => toast.show(t("codeCopied"), { variant: "success" }))} />
+            </View>
+          ) : null}
+          {st.needsCode && running ? (
+            <View style={s.row}>
+              <TextInput
+                accessibilityLabel={t("pasteCode")}
+                value={code}
+                onChangeText={setCode}
+                placeholder={t("pasteCode")}
+                placeholderTextColor={s.c.foregroundMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={s.input}
+              />
+              <Button
+                s={s}
+                label={t("submit")}
+                disabled={!code.trim() || busy}
+                onPress={() => run(() => input({ id: st.id, text: code }).then(() => login.refetch()))}
+              />
+            </View>
+          ) : null}
+          {running && st.provider === "codex" && st.code ? <Text style={s.muted}>{t("waitingBrowser")}</Text> : null}
+          {st.status === "failed" || st.status === "cancelled" ? (
+            <View style={[s.row, { flexWrap: "wrap" }]}>
+              <Text style={[s.danger, { flex: 1 }]}>{st.error}</Text>
+              <Button s={s} label={t("tryAgain")} onPress={reset} />
+            </View>
+          ) : null}
+          <Pressable accessibilityRole="button" onPress={() => setDetails(!details)}>
+            <Text style={s.tiny}>{details ? t("hideDetails") : t("showDetails")}</Text>
+          </Pressable>
+          {details ? (
+            <Text selectable style={[s.mono, s.codeBox]}>
+              {st.output.trim() || "…"}
+            </Text>
+          ) : null}
         </View>
       )}
+      <View style={{ gap: 6, borderTopColor: s.c.border, borderTopWidth: 1, paddingTop: 10 }}>
+        <Text style={s.sub}>{t("cliTitle")}</Text>
+        <Text style={s.muted}>{t("cliInteractive")}</Text>
+        <CommandLine s={s} t={t} command={`${aiswPath} agy add <name>`} />
+        <Text style={s.muted}>{t("cliCodex")}</Text>
+        <CommandLine s={s} t={t} command={`${aiswPath} codex add <name>`} />
+        <CommandLine s={s} t={t} command={`${aiswPath} codex add <name> -- --device-auth`} />
+        <Text style={s.tiny}>{t("cliNote")}</Text>
+      </View>
     </View>
   );
 }
@@ -439,7 +568,7 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
   const pins: Pins = { ...pinsApi, allKeys };
 
   return (
-    <ScrollView style={{ maxHeight: 640 }} contentContainerStyle={s.content}>
+    <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={s.content}>
       <View style={[s.row, { justifyContent: "flex-end", flexWrap: "wrap" }]}>
         <View style={s.row}>
           {busy ? (
@@ -478,7 +607,7 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
         return (
           <View key={p} style={s.section}>
             <Pressable accessibilityRole="button" onPress={() => setCollapsed({ ...collapsed, [p]: !isCollapsed })} style={s.sectionHead}>
-              <ProviderIcon provider={PASEO_PROVIDER[p]} size={15} />
+              <ProviderIcon provider={PASEO_PROVIDER[p]} size={17} />
               <Text style={s.h2}>{PROVIDER_TITLE[p]}</Text>
               <Text style={s.tiny}>{accounts.length}</Text>
               <View style={{ flex: 1 }} />

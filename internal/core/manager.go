@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"aisw/internal/fsutil"
@@ -317,11 +318,31 @@ func (m *Manager) Add(name string, extra []string, force bool) (Account, error) 
 		cmd := exec.Command(m.P.Binary(), m.P.LoginArgs(extra)...)
 		cmd.Env = env.Environ()
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		// Let Ctrl-C reach the official CLI only; we still need to collect its files.
+		// Ctrl-C reaches the official CLI directly (same process group); a SIGTERM sent to aisw
+		// (e.g. a GUI cancelling the sign-in) is forwarded. Either way aisw stays alive to collect
+		// the sandbox's files and remove the sandbox.
 		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		defer signal.Stop(sig)
-		return cmd.Run()
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case s := <-sig:
+					if s != os.Interrupt {
+						_ = cmd.Process.Signal(s)
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+		err := cmd.Wait()
+		close(done)
+		return err
 	})
 	if len(after) == 0 {
 		if err != nil {

@@ -219,3 +219,60 @@ test("pin keys, window order, credits and compact numbers", async () => {
   assert.deepEqual([compactNumber(21756.8), compactNumber(1500), compactNumber(12.345)], ["22k", "1.5k", "12.35"]);
   assert.equal(CREDITS_PIN, "codex:credits");
 });
+
+test("sign-in output parsing", async () => {
+  const { parseLoginOutput } = await import("../server/login");
+  const agy = "Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?x=1&y=2\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n";
+  assert.deepEqual(parseLoginOutput("agy", agy), { url: "https://accounts.google.com/o/oauth2/auth?x=1&y=2", needsCode: true });
+  const codex = "1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   AB12-CD34E\n";
+  assert.deepEqual(parseLoginOutput("codex", codex), { url: "https://auth.openai.com/codex/device", code: "AB12-CD34E", needsCode: false });
+});
+
+async function until<T>(fn: () => T, ok: (v: T) => boolean, ms = 5000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (ok(v)) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timeout: ${JSON.stringify(v)}`);
+    await new Promise((r) => setTimeout(r, 30));
+  }
+}
+
+test("sign-in sessions: agy code submission, success and cancel", async () => {
+  const { LoginManager } = await import("../server/login");
+  const dir = mkdtempSync(join(tmpdir(), "aisw-login-"));
+  const bin = join(dir, "aisw");
+  // Fake aisw: checks the official login args, prints the agy prompt, saves on a code, sleeps on "slow".
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+[ "$1 $2 $3 $4 $5 $6" = "agy add $3 -- acp --login" ] || { echo "aisw: bad args $*" >&2; exit 2; }
+if [ "$3" = slow ]; then trap 'echo "aisw: no login saved (agy exited: signal)" >&2; exit 1' TERM; while :; do sleep 0.1; done; fi
+echo "Open this link in a browser to log in with Google:"
+echo "  https://accounts.google.com/o/oauth2/auth?a=1"
+echo "Then paste the authorization code, or the full URL of the page you land on, and press Enter:"
+read code
+[ "$code" = "4/abc" ] && echo "added agy/$3 (x@y.z) [unified]" && exit 0
+echo "aisw: no login saved" >&2; exit 1
+`,
+  );
+  chmodSync(bin, 0o755);
+  const added: string[] = [];
+  const lm = new LoginManager(async () => bin, (p, n) => added.push(`${p}/${n}`));
+  const s = await lm.start("agy", "new1");
+  const waiting = await until(() => lm.status(s.id), (v) => v.needsCode);
+  assert.equal(waiting.url, "https://accounts.google.com/o/oauth2/auth?a=1");
+  await assert.rejects(lm.start("agy", "other"), /in progress/);
+  lm.input(s.id, "  4/abc \n");
+  const done = await until(() => lm.status(s.id), (v) => v.status !== "running");
+  assert.equal(done.status, "succeeded");
+  assert.deepEqual(added, ["agy/new1"]);
+
+  const slow = await lm.start("agy", "slow");
+  await new Promise((r) => setTimeout(r, 200));
+  lm.cancel(slow.id);
+  const cancelled = await until(() => lm.status(slow.id), (v) => v.status !== "running");
+  assert.equal(cancelled.status, "cancelled");
+  assert.deepEqual(added, ["agy/new1"]);
+  lm.dispose();
+});
