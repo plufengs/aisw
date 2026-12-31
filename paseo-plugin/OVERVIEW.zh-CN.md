@@ -14,8 +14,8 @@ AI 账号切换为 Paseo 提供多账号额度查看与安全切换能力，支�
 
 - 需要 Paseo daemon `>=0.22.4`。
 - 每台需要管理的 daemon 主机上都需安装 `aisw` 命令行工具，以及对应的官方 `agy` 和/或 `codex` CLI（若 `aisw` 不在 daemon 的 `PATH` 中，可在插件设置里指定路径）。
-- 首次运行时，主机上已有的本地文件登录（`agy` / `codex`）会按邮箱前缀自动纳管，安装后即可直接看到账号与额度；也可以在“使用情况”浮窗内直接给账号改名或添加更多账号。
-- 目前已在 Linux 上验证。macOS 与 Windows 依赖官方 CLI 的文件凭据存储（macOS 上的 Codex 需在 `~/.codex/config.toml` 中配置 `cli_auth_credentials_store = "file"`）。
+- 首次运行时，主机上已有的 `agy`（含 macOS Keychain 登录）与文件模式 `codex` 登录会按邮箱前缀自动纳管，安装后即可直接看到账号、套餐级别与额度；也可以在“使用情况”浮窗内直接给账号改名或添加更多账号。
+- 支持 Linux 与 macOS（macOS 上的 Codex 需在 `~/.codex/config.toml` 中配置 `cli_auth_credentials_store = "file"`）；Windows 提供交叉编译但尚未真机测试。
 - 默认情况下，插件首次运行时会通过 Paseo 配置接口关闭一次 daemon 的“Check usage”，避免与自带额度重复。侧边栏里 Paseo 自带的 Usage 行是按设备保存的显示项，插件无法修改；如果仍然显示，请在 Usage 设置中关闭“Show in sidebar”。
 
 ## 主要功能

@@ -100,8 +100,8 @@ Every provider defines three things: its **credential slots**, how to build a **
 #### Antigravity (`agy` >= 1.6)
 - **Two credential slots**: legacy OAuth (`antigravity-oauth-token`) and unified Google login (`antigravity-oauth-token-unified`).
 - **Session mode marker**: `agy` checks `~/.gemini/antigravity-unified-session` (an empty marker file outside `antigravity-cli/`) to decide which slot to read. When present, `agy` reads only `-unified`; when absent, it reads only the legacy file. `aisw` creates or removes this marker automatically during `use` and in sandboxes.
-- **Sandbox keyring isolation**: System keyrings are shared per OS user rather than per `HOME`. To prevent a sandboxed `agy` process from reading or overwriting the live account's keyring entry, `aisw` writes a timestamp to `<sandbox>/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable` (using `agy`'s own file-fallback cache mechanism) strictly inside the temporary sandbox, never modifying your real home. `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is also unset in sandboxes because it disables unified token loading.
-- **Official invocations**: `agy usage` (TSV quota output) and `agy` / `agy acp --login` (interactive or code-paste sign-in).
+- **macOS Keychain & sandbox isolation**: On macOS, `agy` stores live logins in macOS Keychain (`gemini` / `antigravity` or `antigravity-unified`, using `go-keyring-base64:` encoding). `aisw` natively reads and updates those Keychain items via `/usr/bin/security` (writing through `security -i` stdin so tokens never appear in process arguments) alongside local slot files and the session marker. Inside temporary sandboxes, `aisw` writes a timestamp to `<sandbox>/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable` so sandboxed `agy` never reads or modifies the live Keychain. `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is always unset so unified logins work reliably.
+- **Official invocations**: `agy usage` (quota), `agy acp` (`initialize` -> `session/new` -> `session/close` to read `_meta.antigravity.tier.name` such as `Google AI Pro` / `Google AI Ultra`, cached for 24h in `.meta.json`), and `agy` / `agy acp --login` (interactive or code-paste sign-in).
 
 #### OpenAI Codex (`codex`)
 - **Official `CODEX_HOME` isolation**: Codex natively honors `CODEX_HOME`, so `aisw` switches `$CODEX_HOME/auth.json` without overriding `HOME`.
@@ -283,9 +283,8 @@ For the concise store listing description, see [paseo-plugin/OVERVIEW.md](paseo-
 
 ## Platform Support & Known Limitations
 
-- **Linux**: Verified end-to-end with real Antigravity and OpenAI Codex accounts.
-- **macOS & Windows**: Cross-compiled and follows the same mechanism, but not yet verified on physical macOS/Windows hosts.
-  - On macOS, if `agy` stores credentials in Keychain or `codex` uses `cli_auth_credentials_store = "keyring"`, `aisw doctor` reports a warning; file-based storage is required for switching.
+- **Linux & macOS**: Verified on Linux; macOS natively supports `agy` Keychain storage (`gemini` / `antigravity[-unified]`) and file-based `codex` (`cli_auth_credentials_store = "file"` in `~/.codex/config.toml`).
+- **Windows**: Cross-compiled with the same file-switching mechanism, not yet verified on a physical Windows host.
 - **Quota Check Latency**: `agy usage` typically takes ~10–14 seconds per account; `codex app-server` takes ~2–3 seconds. Checks are intentionally serial.
 - **Running Sessions**: Switching affects newly launched CLI/agent sessions. Existing running sessions keep their previous in-memory credentials until stopped and reloaded/forked.
 

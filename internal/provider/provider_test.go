@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -65,5 +66,24 @@ func TestAgyIdentifyPrefersUnified(t *testing.T) {
 	})
 	if id.Email != "new@x.com" || id.Kind != "legacy+unified" {
 		t.Fatalf("identity: %+v", id)
+	}
+}
+
+func TestKeychainCodec(t *testing.T) {
+	want := `{"token":{"a":1},"id_token_email":"mac@example.com"}`
+	enc := encodeKeychainSecret([]byte(want))
+	if !strings.HasPrefix(enc, goKeyringB64Prefix) {
+		t.Fatalf("expected prefix, got %q", enc)
+	}
+	for name, raw := range map[string]string{
+		"go-keyring-base64":     enc + "\n",
+		"hex-go-keyring-base64": hex.EncodeToString([]byte(enc)) + "\n",
+		"raw-json":              want + "\n",
+		"hex-raw-json":          hex.EncodeToString([]byte(want)),
+	} {
+		got, err := decodeKeychainSecret(raw)
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: err=%v got=%q want=%q", name, err, string(got), want)
+		}
 	}
 }

@@ -194,6 +194,10 @@ export class AiswState {
         }
         if (this.disposed) break;
         this.usage.set(key, entry);
+        if (entry.result.plan && this.accounts) {
+          const prev = this.accounts.value.find((a) => targetKey(a) === key);
+          if (prev && prev.plan !== entry.result.plan) this.accounts = null;
+        }
         this.persist();
         for (const w of this.waiters.get(key) ?? []) w.resolve(entry);
         this.waiters.delete(key);

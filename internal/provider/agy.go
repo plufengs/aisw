@@ -1,14 +1,15 @@
 package provider
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,71 @@ func (Agy) Finalize(env Env, present map[string]bool) error {
 	return fsutil.RemoveIfExists(marker)
 }
 
+// ReadLive reads the live agy credentials. On macOS, agy stores tokens in
+// Keychain (`gemini` / `antigravity` or `antigravity-unified`) and prefers
+// Keychain over files, so Keychain items overlay any file-based slots.
+func (a Agy) ReadLive(env Env) (map[string][]byte, error) {
+	c := map[string][]byte{}
+	for _, sl := range a.Slots() {
+		b, ok, err := fsutil.ReadIfExists(a.SlotPath(env, sl))
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			c[sl] = b
+		}
+	}
+	if useMacKeychain() {
+		for _, sl := range a.Slots() {
+			if acct, ok := agyKeychainAccounts[sl]; ok {
+				b, found, err := keychainGet(agyKeychainService, acct)
+				if err != nil {
+					return nil, err
+				}
+				if found {
+					c[sl] = b
+				}
+			}
+		}
+	}
+	return c, nil
+}
+
+// WriteLive writes target credentials to the live environment. On macOS this
+// updates both the local files and macOS Keychain (and removes absent slots
+// from both) before syncing the unified-session marker.
+func (a Agy) WriteLive(env Env, creds map[string][]byte) error {
+	present := map[string]bool{}
+	for _, sl := range a.Slots() {
+		p := a.SlotPath(env, sl)
+		if b, ok := creds[sl]; ok {
+			present[sl] = true
+			if err := fsutil.WriteFileAtomic(p, b, 0o600); err != nil {
+				return err
+			}
+			if useMacKeychain() {
+				if acct, ok := agyKeychainAccounts[sl]; ok {
+					if err := keychainSet(agyKeychainService, acct, b); err != nil {
+						return err
+					}
+				}
+			}
+		} else {
+			if err := fsutil.RemoveIfExists(p); err != nil {
+				return err
+			}
+			if useMacKeychain() {
+				if acct, ok := agyKeychainAccounts[sl]; ok {
+					if err := keychainDelete(agyKeychainService, acct); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return a.Finalize(env, present)
+}
+
 var emailRE = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 
 func agyEmail(b []byte) string {
@@ -153,6 +219,107 @@ func (a Agy) QueryUsage(ctx context.Context, env Env) (Usage, error) {
 	return u, nil
 }
 
+// QueryPlan queries the account's subscription tier (e.g. "Google AI Pro",
+// "Google AI Ultra") via the official `agy acp` stdio JSON-RPC server
+// (initialize -> session/new -> session/close). No model turn is executed.
+func (a Agy) QueryPlan(ctx context.Context, env Env) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, a.Binary(), "acp")
+	cmd.Env = env.Environ()
+	cmd.Dir = os.TempDir()
+	cmd.WaitDelay = 5 * time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return "", err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	defer func() {
+		stdin.Close()
+		t := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = cmd.Wait()
+		t.Stop()
+	}()
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	call := func(id int, method string, params any) (json.RawMessage, error) {
+		b, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  method,
+			"params":  params,
+		})
+		if _, err := stdin.Write(append(b, '\n')); err != nil {
+			return nil, err
+		}
+		for sc.Scan() {
+			var msg struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.ID == nil || *msg.ID != id {
+				continue
+			}
+			if msg.Error != nil {
+				return nil, fmt.Errorf("%s: %s", method, msg.Error.Message)
+			}
+			return msg.Result, nil
+		}
+		if err := sc.Err(); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s: agy acp exited without a response", method)
+	}
+	if _, err := call(1, "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": map[string]any{},
+	}); err != nil {
+		return "", err
+	}
+	raw, err := call(2, "session/new", map[string]any{
+		"cwd":        os.TempDir(),
+		"mcpServers": []any{},
+	})
+	if err != nil {
+		return "", err
+	}
+	var sess struct {
+		SessionID string `json:"sessionId"`
+		Meta      struct {
+			Antigravity struct {
+				Tier struct {
+					Name string `json:"name"`
+				} `json:"tier"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
+	}
+	if err := json.Unmarshal(raw, &sess); err != nil {
+		return "", err
+	}
+	if sess.SessionID != "" {
+		_, _ = call(3, "session/close", map[string]any{"sessionId": sess.SessionID})
+		// Remove the empty zero-turn probe DB we just created (strictly by exact session ID).
+		if !strings.ContainsAny(sess.SessionID, `/\`) && !strings.Contains(sess.SessionID, "..") {
+			base := filepath.Join(agyAppDir(env.Root), "conversations", sess.SessionID+".db")
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				_ = fsutil.RemoveIfExists(base + suffix)
+			}
+		}
+	}
+	return strings.TrimSpace(sess.Meta.Antigravity.Tier.Name), nil
+}
+
 func (Agy) LogDirs(env Env) []string { return []string{filepath.Join(agyAppDir(env.Root), "log")} }
 
 func (a Agy) Check(env Env) []string {
@@ -160,19 +327,19 @@ func (a Agy) Check(env Env) []string {
 	if _, err := exec.LookPath(a.Binary()); err != nil {
 		w = append(w, "agy not found in PATH")
 	}
-	_, hasU, _ := fsutil.ReadIfExists(a.SlotPath(env, agySlotUnified))
-	_, hasL, _ := fsutil.ReadIfExists(a.SlotPath(env, agySlotLegacy))
+	creds, err := a.ReadLive(env)
+	if err != nil {
+		w = append(w, err.Error())
+		return w
+	}
+	_, hasU := creds[agySlotUnified]
+	_, hasL := creds[agySlotLegacy]
 	_, marker, _ := fsutil.ReadIfExists(filepath.Join(env.Root, ".gemini", agyMarker))
 	switch {
 	case hasU && !marker:
 		w = append(w, "unified token present but ~/.gemini/"+agyMarker+" missing: agy will ignore it (fix: aisw agy use <name>)")
 	case marker && !hasU && hasL:
 		w = append(w, "~/.gemini/"+agyMarker+" present but only a legacy token exists: agy will report not signed in (fix: aisw agy use <name>)")
-	}
-	if runtime.GOOS == "darwin" {
-		if exec.Command("security", "find-generic-password", "-s", "gemini", "-a", "antigravity").Run() == nil {
-			w = append(w, "agy credential found in macOS Keychain: live agy may prefer it over files, so `aisw agy use` might not take effect")
-		}
 	}
 	return w
 }

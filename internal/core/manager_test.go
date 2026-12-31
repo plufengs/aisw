@@ -29,6 +29,19 @@ usage)
   printf 'Account\t%s\t100%%\t\n' "$email"
   if [ -n "$FAKE_REFRESH" ]; then sed 's/"token":{}/"token":{"r":1}/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi
   ;;
+acp)
+  if [ -n "$FAKE_ACP_COUNT" ]; then echo x >> "$FAKE_ACP_COUNT"; fi
+  while IFS= read -r line; do
+    case "$line" in
+    *'"id":1'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+    *'"id":2'*)
+      tier="${FAKE_AGY_TIER:-Google AI Ultra}"
+      mkdir -p "$d/conversations"; touch "$d/conversations/fake-sess-1.db"
+      echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fake-sess-1\",\"_meta\":{\"antigravity\":{\"tier\":{\"name\":\"$tier\"}}}}}" ;;
+    *'"id":3'*) echo '{"jsonrpc":"2.0","id":3,"result":{}}' ;;
+    esac
+  done
+  ;;
 *)
   mkdir -p "$d/log"; echo "fake log" > "$d/log/cli.log"
   if [ -n "$FAKE_LOGIN_EMAIL" ]; then
@@ -84,7 +97,8 @@ func setup(t *testing.T) (home string, st store.Store) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1") // must be stripped by aisw
-	for _, k := range []string{"FAKE_REFRESH", "FAKE_LOGIN_EMAIL", "FAKE_JWT", "FAKE_ACC"} {
+	t.Setenv("AISW_SECURITY_BIN", "")
+	for _, k := range []string{"FAKE_REFRESH", "FAKE_LOGIN_EMAIL", "FAKE_JWT", "FAKE_ACC", "FAKE_AGY_TIER", "FAKE_ACP_COUNT"} {
 		t.Setenv(k, "")
 	}
 	return home, store.Store{Root: filepath.Join(home, "store")}
@@ -378,5 +392,130 @@ func TestSuggestName(t *testing.T) {
 	}
 	if got := suggestName(provider.Identity{}, map[string]bool{}); got != "default" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestAgyPlanDiscoveryAndCache(t *testing.T) {
+	home, st := setup(t)
+	countFile := filepath.Join(home, "acp-count")
+	t.Setenv("FAKE_ACP_COUNT", countFile)
+	t.Setenv("FAKE_AGY_TIER", "Google AI Pro")
+
+	app := filepath.Join(home, ".gemini", "antigravity-cli")
+	os.MkdirAll(app, 0o700)
+	os.WriteFile(filepath.Join(app, "antigravity-oauth-token-unified"), agyTok("pro@example.com", true), 0o600)
+	os.WriteFile(filepath.Join(home, ".gemini", "antigravity-unified-session"), nil, 0o600)
+
+	m := &Manager{Store: st, P: provider.Agy{}}
+	res, err := m.Usage(context.Background(), nil)
+	if err != nil || len(res) != 1 || res[0].Error != "" {
+		t.Fatalf("usage: err=%v res=%+v", err, res)
+	}
+	if res[0].Plan != "Google AI Pro" {
+		t.Fatalf("want plan Google AI Pro, got %q", res[0].Plan)
+	}
+	// Empty probe conversation DB must be cleaned up.
+	if exists(filepath.Join(app, "conversations", "fake-sess-1.db")) {
+		t.Fatal("probe conversation db was not cleaned up")
+	}
+	// Subsequent List returns cached plan without calling agy.
+	accts, err := m.List()
+	if err != nil || len(accts) != 1 || accts[0].Plan != "Google AI Pro" {
+		t.Fatalf("list after plan cache: err=%v accts=%+v", err, accts)
+	}
+	// Subsequent Usage within 24h reuses cached plan without spawning agy acp again.
+	res2, err := m.Usage(context.Background(), nil)
+	if err != nil || len(res2) != 1 || res2[0].Plan != "Google AI Pro" {
+		t.Fatalf("second usage: err=%v res=%+v", err, res2)
+	}
+	if got := strings.Count(mustRead(t, countFile), "x"); got != 1 {
+		t.Fatalf("expected agy acp called once (cached), got %d", got)
+	}
+}
+
+func TestAgyMacKeychainReadAndSwitch(t *testing.T) {
+	home, st := setup(t)
+	kcDir := t.TempDir()
+	// Fake macOS /usr/bin/security storing items in $KC_DIR/<service>__<account>
+	fakeSec := filepath.Join(t.TempDir(), "security")
+	secBody := `#!/bin/sh
+kc="` + kcDir + `"
+case "$1" in
+find-generic-password)
+  svc=""; acct=""
+  while [ $# -gt 0 ]; do
+    case "$1" in -s) svc="$2"; shift 2;; -a) acct="$2"; shift 2;; *) shift;; esac
+  done
+  f="$kc/${svc}__${acct}"
+  if [ ! -f "$f" ]; then echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44; fi
+  cat "$f"
+  ;;
+delete-generic-password)
+  svc=""; acct=""
+  while [ $# -gt 0 ]; do
+    case "$1" in -s) svc="$2"; shift 2;; -a) acct="$2"; shift 2;; *) shift;; esac
+  done
+  f="$kc/${svc}__${acct}"
+  if [ ! -f "$f" ]; then exit 44; fi
+  rm -f "$f"
+  ;;
+-i)
+  IFS= read -r line
+  # Parse: add-generic-password -U -s "svc" -a "acct" -w "val"
+  svc=$(printf '%s' "$line" | sed -n 's/.*-s "\([^"]*\)".*/\1/p')
+  acct=$(printf '%s' "$line" | sed -n 's/.*-a "\([^"]*\)".*/\1/p')
+  val=$(printf '%s' "$line" | sed -n 's/.*-w "\([^"]*\)".*/\1/p')
+  printf '%s\n' "$val" > "$kc/${svc}__${acct}"
+  ;;
+esac
+`
+	if err := os.WriteFile(fakeSec, []byte(secBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AISW_SECURITY_BIN", fakeSec)
+
+	// Seed macOS Keychain ONLY (no files in ~/.gemini/antigravity-cli/), matching MacBook Air!
+	b64 := base64.StdEncoding.EncodeToString(agyTok("macuser@gmail.com", false))
+	if err := os.WriteFile(filepath.Join(kcDir, "gemini__antigravity"), []byte("go-keyring-base64:"+b64+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &Manager{Store: st, P: provider.Agy{}}
+	accts, err := m.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accts) != 1 || accts[0].Name != "macuser" || !accts[0].Active || accts[0].Email != "macuser@gmail.com" || accts[0].Kind != "legacy" {
+		t.Fatalf("macOS Keychain auto-adopt failed: %+v", accts)
+	}
+	if w := m.Doctor(); len(w) != 0 {
+		t.Fatalf("expected clean doctor with Keychain login, got %v", w)
+	}
+
+	// Import a unified account and switch to it: must update Keychain (write unified, delete legacy) + set marker.
+	if _, err := m.Import("work", store.Creds{"antigravity-oauth-token-unified": agyTok("work@acme.dev", true)}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Use("work"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(kcDir, "gemini__antigravity")) {
+		t.Fatal("legacy keychain item should have been removed after switching to unified")
+	}
+	if !exists(filepath.Join(kcDir, "gemini__antigravity-unified")) {
+		t.Fatal("unified keychain item was not written")
+	}
+	if !exists(filepath.Join(home, ".gemini", "antigravity-unified-session")) {
+		t.Fatal("unified marker was not created")
+	}
+	// Switching back to legacy must restore legacy Keychain item and clear unified item + marker.
+	if _, err := m.Use("macuser"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(kcDir, "gemini__antigravity")) || exists(filepath.Join(kcDir, "gemini__antigravity-unified")) {
+		t.Fatal("switching back to legacy did not update keychain slots cleanly")
+	}
+	if exists(filepath.Join(home, ".gemini", "antigravity-unified-session")) {
+		t.Fatal("unified marker should be removed when switching back to legacy")
 	}
 }

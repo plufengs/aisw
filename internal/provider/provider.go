@@ -108,6 +108,19 @@ type Provider interface {
 	Check(env Env) []string
 }
 
+// LiveStore may be implemented by providers whose live credentials can reside
+// outside plain files (for example macOS Keychain). Sandboxes always use files.
+type LiveStore interface {
+	ReadLive(env Env) (map[string][]byte, error)
+	WriteLive(env Env, creds map[string][]byte) error
+}
+
+// PlanQuerier may be implemented by providers whose subscription tier is
+// queried via the official CLI rather than present in local credential files.
+type PlanQuerier interface {
+	QueryPlan(ctx context.Context, env Env) (string, error)
+}
+
 var registry = []Provider{Agy{}, Codex{}}
 
 func All() []Provider { return registry }

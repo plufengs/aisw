@@ -100,8 +100,8 @@
 #### Antigravity（`agy` >= 1.6）
 - **双凭据槽位**：旧版 OAuth 登录为 `antigravity-oauth-token`，新版“使用 Google 登录”为 `antigravity-oauth-token-unified`。
 - **会话模式开关文件**：`agy` 通过 `~/.gemini/antigravity-unified-session`（位于 `antigravity-cli/` 外的空文件）决定读取哪个槽位——文件存在时只读 `-unified`，不存在时只读旧版文件。`aisw` 在 `use` 切换和沙箱运行中会自动按账号类型创建或删除该标记文件。
-- **沙箱 Keyring 隔离**：系统 Keyring 按操作系统用户共享、不按 `HOME` 隔离。为避免沙箱里的 `agy` 误读或覆盖 live 账号存在 Keyring 中的 token，`aisw` 仅在**临时沙箱内**写入 `<sandbox>/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable`（复用 `agy` 自身的文件存储回退机制），完全不改动用户的真实 HOME；同时在沙箱中清除 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` 环境变量（该变量会令 unified 槽位失效）。
-- **官方调用**：`agy usage`（TSV 额度输出）与 `agy` / `agy acp --login`（交互式或授权码登录）。
+- **macOS Keychain 与沙箱隔离**：在 macOS 上，`agy` 默认将 live 登录保存在系统 Keychain（`gemini` / `antigravity` 或 `antigravity-unified`，采用 `go-keyring-base64:` 格式）。`aisw` 通过系统自带 `/usr/bin/security`（写入走 `security -i` 标准输入，避免 token 出现在命令行参数中）原生读写对应 Keychain 条目并同步文件与模式标记；在临时沙箱内写入 `<sandbox>/.gemini/antigravity-cli/cache/antigravity-keyring-unavailable`，确保沙箱里的 `agy` 只走文件、绝不碰真实 Keychain。同时始终清除 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`，保证 unified 登录可靠工作。
+- **官方调用**：`agy usage`（额度）、`agy acp`（`initialize` → `session/new` → `session/close` 读取 `_meta.antigravity.tier.name`，如 `Google AI Pro` / `Google AI Ultra`，在 `.meta.json` 缓存 24 小时）与 `agy` / `agy acp --login`（交互式或授权码登录）。
 
 #### OpenAI Codex（`codex`）
 - **官方 `CODEX_HOME` 隔离**：Codex 原生支持 `CODEX_HOME` 环境变量，`aisw` 直接切换 `$CODEX_HOME/auth.json`，无需改动 `HOME`。
@@ -283,9 +283,8 @@ aisw codex use work
 
 ## 平台支持与已知限制
 
-- **Linux**：已在真实 Antigravity 与 OpenAI Codex 账号上完成端到端验证。
-- **macOS / Windows**：同一套机制并支持交叉编译，尚未在真机上实测。
-  - macOS 上若 `agy` 使用 Keychain 存储，或 `codex` 配置了 `cli_auth_credentials_store = "keyring"`，`aisw doctor` 会给出提示，需使用文件存储方可切换。
+- **Linux / macOS**：已在 Linux 验证；macOS 原生支持 `agy` 系统 Keychain 存储（`gemini` / `antigravity[-unified]`）与文件模式的 `codex`（`~/.codex/config.toml` 配置 `cli_auth_credentials_store = "file"`）。
+- **Windows**：同一套机制并支持交叉编译，尚未在真机上实测。
 - **查询耗时**：`agy usage` 每个账号通常耗时 10–14 秒，`codex app-server` 约 2–3 秒；出于安全原因，多账号查询严格串行。
 - **运行中会话**：切换账号仅对新会话生效，正在运行的 agent 与 CLI 会话需先中断并在切换后 reload 或 fork 才会使用新账号。
 

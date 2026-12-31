@@ -59,6 +59,15 @@ func (m *Manager) logf(format string, a ...any) {
 func (m *Manager) id() string { return m.P.ID() }
 
 func (m *Manager) readEnv(env provider.Env) (store.Creds, error) {
+	if env.Live {
+		if ls, ok := m.P.(provider.LiveStore); ok {
+			raw, err := ls.ReadLive(env)
+			if err != nil {
+				return nil, err
+			}
+			return store.Creds(raw), nil
+		}
+	}
 	c := store.Creds{}
 	for _, sl := range m.P.Slots() {
 		b, err := os.ReadFile(m.P.SlotPath(env, sl))
@@ -74,6 +83,11 @@ func (m *Manager) readEnv(env provider.Env) (store.Creds, error) {
 // writeEnv places exactly creds into env (absent slots removed) and lets the
 // provider fix derived state.
 func (m *Manager) writeEnv(env provider.Env, c store.Creds) error {
+	if env.Live {
+		if ls, ok := m.P.(provider.LiveStore); ok {
+			return ls.WriteLive(env, map[string][]byte(c))
+		}
+	}
 	present := map[string]bool{}
 	for _, sl := range m.P.Slots() {
 		p := m.P.SlotPath(env, sl)
@@ -91,6 +105,11 @@ func (m *Manager) writeEnv(env provider.Env, c store.Creds) error {
 
 func (m *Manager) account(name string, c store.Creds, liveKey string) Account {
 	id := m.P.Identify(c)
+	if id.Plan == "" && name != "" {
+		if meta, err := m.Store.ReadMeta(m.id(), name); err == nil && meta.Plan != "" {
+			id.Plan = meta.Plan
+		}
+	}
 	return Account{Provider: m.id(), Name: name, Identity: id, Slots: c.SlotNames(),
 		Active: liveKey != "" && id.Key() == liveKey}
 }
@@ -505,11 +524,19 @@ func (m *Manager) Usage(ctx context.Context, names []string) ([]UsageResult, err
 			return nil, err
 		}
 		id := m.P.Identify(sc)
+		meta, _ := m.Store.ReadMeta(m.id(), n)
+		needPlan := id.Plan == "" && isPlanStale(meta)
+		pq, canQueryPlan := m.P.(provider.PlanQuerier)
 		var u provider.Usage
 		var qerr error
 		if r.Active {
 			env, _ := m.P.LiveEnv()
 			u, qerr = m.P.QueryUsage(ctx, env)
+			if qerr == nil && u.Plan == "" && needPlan && canQueryPlan {
+				if plan, perr := pq.QueryPlan(ctx, env); perr == nil && plan != "" {
+					u.Plan = plan
+				}
+			}
 			if _, err := m.syncLive(); err != nil {
 				return nil, err
 			}
@@ -518,6 +545,11 @@ func (m *Manager) Usage(ctx context.Context, names []string) ([]UsageResult, err
 			after, qerr = m.withSandbox(sc, "", func(env provider.Env) error {
 				var e error
 				u, e = m.P.QueryUsage(ctx, env)
+				if e == nil && u.Plan == "" && needPlan && canQueryPlan {
+					if plan, perr := pq.QueryPlan(ctx, env); perr == nil && plan != "" {
+						u.Plan = plan
+					}
+				}
 				return e
 			})
 			// Keep refreshed tokens; never wipe a saved account because a run deleted them.
@@ -527,12 +559,22 @@ func (m *Manager) Usage(ctx context.Context, names []string) ([]UsageResult, err
 				}
 			}
 		}
+		if u.Plan != "" && (u.Plan != meta.Plan || needPlan) {
+			_ = m.Store.WriteMeta(m.id(), n, store.Meta{
+				Plan:          u.Plan,
+				PlanUpdatedAt: time.Now().UTC().Format(time.RFC3339),
+			})
+		}
 		r.Usage = u
 		if r.Email == "" {
 			r.Email = id.Email
 		}
 		if r.Plan == "" {
-			r.Plan = id.Plan
+			if id.Plan != "" {
+				r.Plan = id.Plan
+			} else {
+				r.Plan = meta.Plan
+			}
 		}
 		if qerr != nil {
 			r.Error = qerr.Error()
@@ -540,6 +582,19 @@ func (m *Manager) Usage(ctx context.Context, names []string) ([]UsageResult, err
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+const planCacheTTL = 24 * time.Hour
+
+func isPlanStale(m store.Meta) bool {
+	if m.Plan == "" || m.PlanUpdatedAt == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, m.PlanUpdatedAt)
+	if err != nil {
+		return true
+	}
+	return time.Since(t) >= planCacheTTL
 }
 
 func (m *Manager) Remove(name string) error {

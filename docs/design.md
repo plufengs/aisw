@@ -27,10 +27,10 @@
 - **标记文件决定读哪个槽位**：`~/.gemini/antigravity-unified-session`（空文件）存在时，agy 只读 unified 槽位，
   忽略 legacy 槽位；不存在时只读 legacy 槽位。所以 `Finalize` 会按目标账号是否有 unified 槽位来创建或删除这个标记。
 - **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 会让 unified 槽位失效**：沙箱里会主动 unset 这个变量。
-- **系统 keyring 按用户共享，不按 HOME 区分**：在沙箱里，agy 有可能读到甚至覆盖 live 账号存在 keyring 里的 token。
-  agy 自己记录 keyring 超时后，会在一小时内只使用文件存储（`cache/antigravity-keyring-unavailable`，内容为 RFC3339
-  UTC 时间）。aisw 只在**沙箱内**写入这条记录，让沙箱只走文件存储；用户真实的 agy 状态不会被修改。
-- **额度查询**：用 `agy usage`，输出为 TSV 格式（`组 \t 标签 \t 剩余% \t 重置时间`）。
+- **系统 keyring 与 macOS Keychain**：
+  - 在**沙箱**里，为了避免跨 HOME 共享的系统 keyring 读到或覆盖 live 账号，aisw 在沙箱内写入 `cache/antigravity-keyring-unavailable`（RFC3339 UTC 时间），让沙箱只走文件存储；用户真实的 agy 状态不会被修改。
+  - 在 **macOS** 的 **live 环境**里，`agy` 通过 `zalando/go-keyring` 将凭据存放在系统 Keychain（服务 `gemini`，账号 `antigravity` / `antigravity-unified`，格式为 `go-keyring-base64:<base64>`）。aisw 在 macOS 上通过系统自带的 `/usr/bin/security`（写入走 `security -i` 标准输入，避免秘密进入命令行参数）原生读写这两个 Keychain 条目，并同步维护文件与 unified 标记文件。
+- **额度与订阅级别查询**：额度用 `agy usage`（TSV 输出：`组 \t 标签 \t 剩余% \t 重置时间`）；订阅级别（如 `Google AI Pro`、`Google AI Ultra`）通过官方 `agy acp`（`initialize` → `session/new` → `session/close`，读取 `_meta.antigravity.tier.name` 并清理该次空探针会话文件）获取，缓存在 `<store>/agy/<name>/.meta.json`（24 小时内复用，不拖慢后续查询）。
 
 ## OpenAI Codex CLI 行为记录
 

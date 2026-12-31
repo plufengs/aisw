@@ -9,6 +9,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -105,6 +106,42 @@ func (s Store) Has(p, name string) bool {
 // ReadCreds reads the given slots of a saved account.
 func (s Store) ReadCreds(p, name string, slots []string) (Creds, error) {
 	return ReadDirCreds(s.AccountDir(p, name), slots)
+}
+
+// Meta holds cached non-secret display metadata (such as subscription plan) for
+// providers whose credential files do not include it locally.
+type Meta struct {
+	Plan          string `json:"plan,omitempty"`
+	PlanUpdatedAt string `json:"plan_updated_at,omitempty"`
+}
+
+func (s Store) metaPath(p, name string) string {
+	return filepath.Join(s.AccountDir(p, name), ".meta.json")
+}
+
+// ReadMeta reads cached display metadata for a saved account (empty if absent).
+func (s Store) ReadMeta(p, name string) (Meta, error) {
+	b, ok, err := fsutil.ReadIfExists(s.metaPath(p, name))
+	if err != nil || !ok {
+		return Meta{}, err
+	}
+	var m Meta
+	if json.Unmarshal(b, &m) != nil {
+		return Meta{}, nil
+	}
+	return m, nil
+}
+
+// WriteMeta writes cached display metadata for a saved account.
+func (s Store) WriteMeta(p, name string, m Meta) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(s.metaPath(p, name), append(b, '\n'), 0o600)
 }
 
 // WriteCreds replaces a saved account's credentials (absent slots are removed).
