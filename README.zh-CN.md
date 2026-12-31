@@ -19,7 +19,19 @@
 本仓库包含两部分：
 
 - **`aisw` 命令行工具**（Go 编写的单一可执行文件，零第三方运行时依赖）
-- **[Paseo 插件](paseo-plugin/)**（`aisw 多账号管理`——升级版「使用情况」浮窗与侧边栏摘要，支持多账号管理、按设备钉选额度窗口、浮窗内官方登录向导与多主机切换）
+- **[AI 账号切换](paseo-plugin/)**（Paseo 插件——升级版「使用情况」浮窗与侧边栏摘要，支持多账号管理、按设备钉选额度窗口、浮窗内官方登录向导与多主机切换）
+
+<p align="center">
+  <img src="paseo-plugin/assets/screenshots/zh-usage.png" width="760" alt="Paseo 中的 AI 账号切换插件" />
+</p>
+
+## 开发哲学
+
+`aisw` 与 **AI 账号切换** 插件遵循一条清晰的原则：**尽可能轻量化、简单、便捷，全部采用原生工具与官方接口。**
+
+- **极简轻量**：`aisw` 仅依赖 Go 标准库，编译为单一可执行文件，无需后台常驻服务、无需数据库、没有臃肿封装；Paseo 插件保持为薄薄一层 TypeScript 界面，所有执行均交给 `aisw --json`。
+- **全原生工具与官方接口**：所有登录、token 刷新与额度查询均直接由官方 `agy` 和 `codex` CLI 完成（`agy usage`、`agy acp --login`、`codex app-server`、`codex login`）；Paseo 侧完全遵循原生插件 API、原生配置接口与原生「使用情况」交互形态。
+- **透明可控、随取随用**：凭据只是按官方目录结构保存的本地文件，切换采用原子替换并自动留备份；没有隐藏后台行为，所有账号切换都由你主动触发。
 
 ## 支持的服务
 
@@ -143,7 +155,7 @@ aisw doctor
 
 #### 通过 Paseo 插件商店安装（上架后）
 
-在 Paseo **设置 → 插件（Settings → Plugins）** 中搜索安装 **aisw 多账号管理**，或运行：
+在 Paseo **设置 → 插件（Settings → Plugins）** 中搜索安装 **AI 账号切换**（英文界面为 **AI Account Switcher**），或运行：
 
 ```bash
 paseo plugin add <owner>/aisw
@@ -240,9 +252,9 @@ aisw codex use work
 
 ---
 
-## Paseo 插件使用说明
+## Paseo 插件使用说明（AI 账号切换）
 
-Paseo 插件（[paseo-plugin/](paseo-plugin/)）提供与原生风格一致、支持多账号管理的升级版「使用情况」界面：
+**AI 账号切换** 插件（[paseo-plugin/](paseo-plugin/)）提供与原生风格一致、支持多账号管理的升级版「使用情况」界面：
 
 - **侧边栏摘要**：样式与 Paseo 原生额度行一致，展示各服务图标与当前账号已钉选窗口的额度百分比，剩余 `<=30%` 变黄、`<=10%` 变红。
 - **使用情况浮窗**：点击侧边栏摘要弹出居中浮窗（手机端为随内容自适应高度的底部弹窗），标题为「使用情况」加主机名。

@@ -19,7 +19,19 @@
 It consists of two parts in one repository:
 
 - **`aisw` CLI** (single-binary Go tool, zero third-party runtime dependencies)
-- **[Paseo Plugin](paseo-plugin/)** (`aisw Accounts` — an upgraded Usage floating window and sidebar summary with multi-account management, per-device quota pinning, in-window official sign-in, and multi-host switching)
+- **[AI Account Switcher](paseo-plugin/)** (Paseo plugin — an upgraded Usage floating window and sidebar summary with multi-account management, per-device quota pinning, in-window official sign-in, and multi-host switching)
+
+<p align="center">
+  <img src="paseo-plugin/assets/screenshots/en-usage.png" width="760" alt="AI Account Switcher in Paseo" />
+</p>
+
+## Design Philosophy
+
+`aisw` and **AI Account Switcher** follow a deliberate philosophy: **stay as lightweight, simple, and effortless as possible, using only native tools and official interfaces.**
+
+- **Minimal by design**: `aisw` compiles to a single Go binary with zero third-party runtime dependencies—no background daemon, no local database, no heavy wrapper layers. The Paseo plugin is a thin TypeScript UI that delegates all CLI work to `aisw --json`.
+- **100% native tools & official interfaces**: Every login, token refresh, and quota check is performed by the official `agy` and `codex` CLIs (`agy usage`, `agy acp --login`, `codex app-server`, `codex login`). Inside Paseo, every integration uses official plugin APIs, native config patching, and Paseo's own Usage interaction model.
+- **Simple, transparent, reversible**: Credentials remain plain local files managed by atomic swaps with automatic backups. Nothing runs behind your back, and every account switch is explicitly initiated by you.
 
 ## Supported Providers
 
@@ -143,7 +155,7 @@ Ensure `aisw` is installed and available on the Paseo daemon's `PATH` (or config
 
 #### From the Paseo Plugin Store (once published)
 
-Install **aisw Accounts** from Paseo **Settings → Plugins**, or via CLI:
+Install **AI Account Switcher** from Paseo **Settings → Plugins**, or via CLI:
 
 ```bash
 paseo plugin add <owner>/aisw
@@ -240,9 +252,9 @@ Default store directory:
 
 ---
 
-## Paseo Plugin Guide
+## Paseo Plugin Guide (AI Account Switcher)
 
-The Paseo plugin ([paseo-plugin/](paseo-plugin/)) provides an upgraded Usage interface with full multi-account management:
+The **AI Account Switcher** Paseo plugin ([paseo-plugin/](paseo-plugin/)) provides an upgraded Usage interface with full multi-account management:
 
 - **Sidebar Summary**: Matches Paseo's native usage row—displays each provider's icon and your pinned quota values for the active account, turning amber (`<=30%` left) or red (`<=10%` left) as limits run low.
 - **Floating Usage Window**: Click the sidebar summary to open a responsive floating window (or content-sized bottom sheet on mobile) titled **Usage** with the host name.

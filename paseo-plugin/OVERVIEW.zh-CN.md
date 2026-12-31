@@ -1,8 +1,12 @@
-aisw 多账号管理是面向 Paseo 的多账号额度查看与切换插件。它支持查看已保存的 Antigravity（`agy`）与 OpenAI Codex（`codex`）订阅账号额度、通过官方登录流程添加新账号，并在各台 Paseo daemon 主机上切换当前生效的登录。
+AI 账号切换为 Paseo 提供多账号额度查看与安全切换能力，支持在各台 daemon 主机上管理多个 Antigravity（`agy`）与 OpenAI Codex（`codex`）订阅账号。
+
+## 设计理念
+
+`aisw` 命令行工具与本插件坚持轻量、简单、便捷的开发哲学，全部能力均基于原生工具与官方接口构建。项目不引入自定义代理、第三方接口客户端或复杂的后台服务，而是通过 `aisw` 调用官方 `agy` 与 `codex` CLI 完成全部认证与额度查询，并通过 Paseo 原生插件 API、原生配置接口和贴合原生使用情况的交互界面完成集成。
 
 ## 工作方式
 
-本插件是运行在 daemon 主机上的 `aisw` 命令行工具的图形界面。所有联网请求、登录认证、token 刷新和额度查询均由官方 `agy` 与 `codex` CLI 自身完成（`agy usage`、`agy acp --login`、`codex app-server`、`codex login`）。`aisw` 只在本机私有目录与当前生效的 HOME 目录之间复制官方登录文件，并在独立的临时 HOME（`HOME` 或 `CODEX_HOME`）中执行非当前账号的查询与登录。
+本插件是运行在 daemon 主机上的 `aisw` 命令行工具的轻量图形界面。所有联网请求、登录认证、token 刷新和额度查询均由官方 `agy` 与 `codex` CLI 自身完成（`agy usage`、`agy acp --login`、`codex app-server`、`codex login`）。`aisw` 只在本机私有目录与当前生效的 HOME 目录之间复制官方登录文件，并在独立的临时 HOME（`HOME` 或 `CODEX_HOME`）中执行非当前账号的查询与登录。
 
 插件和 `aisw` 均不直接调用厂商私有接口、不伪造官方客户端，也不会把凭据读入 Paseo 或发送到外部服务。
 

@@ -1,15 +1,24 @@
 {
   "id": "aisw",
-  "name": "aisw Accounts",
-  "description": "Track quotas and switch between multiple Antigravity and OpenAI Codex subscription accounts using only the official CLIs.",
+  "name": "AI Account Switcher",
+  "description": "Lightweight multi-account quota viewer and switcher for Antigravity and OpenAI Codex, built strictly on the official CLIs and native Paseo APIs.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/screenshots/en-usage.png",
+    "assets/screenshots/en-switch-warning.png",
+    "assets/screenshots/en-add-account.png"
+  ],
   "translations": {
     "zh-CN": {
-      "name": "aisw 多账号管理",
-      "description": "仅通过官方 CLI 查看额度并在多个 Antigravity 与 OpenAI Codex 订阅账号之间安全切换。"
+      "name": "AI 账号切换",
+      "description": "轻量、简洁的 Antigravity 与 OpenAI Codex 多账号额度查看与切换插件，全部基于官方 CLI 与 Paseo 原生接口。",
+      "media": [
+        "assets/screenshots/zh-usage.png",
+        "assets/screenshots/zh-switch-warning.png",
+        "assets/screenshots/zh-add-account.png"
+      ]
     }
   },
-  "icon": "assets/icon.png",
-  "media": [],
   "requirements": {
     "paseo": ">=0.22.4"
   }

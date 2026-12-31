@@ -1,8 +1,8 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
 
 const en = {
-  title: "AI accounts",
-  settingsTitle: "aisw",
+  title: "AI Account Switcher",
+  settingsTitle: "AI Account Switcher",
   refreshAll: "Check quotas",
   refreshing: "Checking {{target}}…",
   queued: "{{count}} more queued",
@@ -125,8 +125,8 @@ export const messages = defineTranslations({
   resources: {
     en,
     "zh-CN": {
-      title: "AI 账号",
-      settingsTitle: "aisw",
+      title: "AI 账号切换",
+      settingsTitle: "AI 账号切换",
       refreshAll: "查询额度",
       refreshing: "正在查询 {{target}}…",
       queued: "还有 {{count}} 个排队中",

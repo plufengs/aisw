@@ -1,8 +1,12 @@
-aisw Accounts is a multi-account usage and account-switching view for Paseo. It lets you check quotas across saved Antigravity (`agy`) and OpenAI Codex (`codex`) subscription accounts, add new accounts through the official sign-in flows, and switch the live login on each Paseo daemon host.
+AI Account Switcher adds multi-account quota tracking and account switching to Paseo for Antigravity (`agy`) and OpenAI Codex (`codex`) subscriptions on each daemon host.
+
+## Design philosophy
+
+Both the `aisw` CLI and this plugin are designed to stay lightweight, simple, and convenient by relying exclusively on native tools and official interfaces. Rather than running custom proxies, third-party API clients, or heavy background services, the plugin calls the official `agy` and `codex` CLIs through `aisw` and integrates with Paseo using native plugin APIs, native config controls, and a Usage-style interface.
 
 ## How it works
 
-The plugin is a Paseo front end for the `aisw` command-line tool running on the daemon host. Every network request, login, token refresh, and quota check is performed by the official `agy` and `codex` CLIs (`agy usage`, `agy acp --login`, `codex app-server`, and `codex login`). `aisw` only copies official local login files between a private local store and the active home directory, and runs non-live checks or sign-ins in temporary isolated homes (`HOME` or `CODEX_HOME`).
+The plugin is a thin Paseo front end for the `aisw` command-line tool running on the daemon host. Every network request, sign-in, token refresh, and quota check is performed by the official `agy` and `codex` CLIs (`agy usage`, `agy acp --login`, `codex app-server`, and `codex login`). `aisw` only copies official local login files between a private local store and the active home directory, and runs non-live checks or sign-ins in temporary isolated homes (`HOME` or `CODEX_HOME`).
 
 Neither the plugin nor `aisw` calls vendor APIs directly, impersonates official clients, or sends credentials into Paseo or external services.
 
