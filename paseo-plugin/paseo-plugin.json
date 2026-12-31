@@ -1,7 +1,14 @@
 {
   "id": "aisw",
-  "name": "aisw accounts",
-  "description": "See quota for every saved Antigravity and OpenAI Codex account and switch the live login, using only the official CLIs.",
+  "name": "aisw Accounts",
+  "description": "Track quotas and switch between multiple Antigravity and OpenAI Codex subscription accounts using only the official CLIs.",
+  "translations": {
+    "zh-CN": {
+      "name": "aisw 多账号管理",
+      "description": "仅通过官方 CLI 查看额度并在多个 Antigravity 与 OpenAI Codex 订阅账号之间安全切换。"
+    }
+  },
+  "icon": "assets/icon.png",
   "media": [],
   "requirements": {
     "paseo": ">=0.22.4"

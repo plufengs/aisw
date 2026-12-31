@@ -1,27 +1,47 @@
-aisw accounts 是 Paseo 额度界面的升级版，同时支持在 daemon 所在机器上管理多个 Antigravity（`agy`）与 OpenAI Codex（`codex`）订阅账号。它是 aisw 命令行工具的图形界面，需要先在 daemon 所在机器上安装 aisw。
+aisw 多账号管理是面向 Paseo 的多账号额度查看与切换插件。它支持查看已保存的 Antigravity（`agy`）与 OpenAI Codex（`codex`）订阅账号额度、通过官方登录流程添加新账号，并在各台 Paseo daemon 主机上切换当前生效的登录。
 
-## 功能
+## 工作方式
 
-- **侧边栏摘要**：样式与 Paseo 自带的额度行一致，显示每个服务的图标和当前账号已钉选的额度数值，额度偏低时变色。
-- **使用情况浮窗**：点击摘要会在页面上方浮出一个窗口，标题为“使用情况”加主机名，和 Paseo 自带的 Usage 窗口一样。配置了多台主机时，可以在顶部选择主机，查看那台主机上的账号（那台主机也需要安装 aisw）。每个已保存账号一行（别名、套餐、邮箱、紧凑额度，当前账号排最前并默认展开）。展开后可以看各窗口的进度条和重置时间、重新查询，或确认后切换。当前账号的每个窗口（以及 Codex Credits）旁有图钉，用来选择侧边栏摘要显示哪些，按设备保存。"添加账号"与在终端执行 `aisw <provider> add` 一致：先选服务，再选官方提供的登录方式（Antigravity：使用 Google 登录；Codex：使用 ChatGPT 登录、设备码或 API key），在浮窗里完成后，账号会按邮箱自动命名，也可以改名。凭据不由 CLI 保存的方式（Gemini API key、Agent Platform）会列出但 aisw 无法管理。官方 CLI 在隔离的 HOME 中运行，不影响当前登录。
-- **默认替代 Paseo 自带额度**：插件首次运行时，通过 Paseo 的配置接口关闭 daemon 的"Check usage"（只做一次）。侧边栏里 Paseo 自带的 Usage 行是按设备保存的显示选项，插件无法修改；如果仍然显示，在 Usage 设置里关闭"Show in sidebar"即可。关闭插件的这项设置会恢复"Check usage"。
+本插件是运行在 daemon 主机上的 `aisw` 命令行工具的图形界面。所有联网请求、登录认证、token 刷新和额度查询均由官方 `agy` 与 `codex` CLI 自身完成（`agy usage`、`agy acp --login`、`codex app-server`、`codex login`）。`aisw` 只在本机私有目录与当前生效的 HOME 目录之间复制官方登录文件，并在独立的临时 HOME（`HOME` 或 `CODEX_HOME`）中执行非当前账号的查询与登录。
 
-## 设置
+插件和 `aisw` 均不直接调用厂商私有接口、不伪造官方客户端，也不会把凭据读入 Paseo 或发送到外部服务。
 
-- **替代 Paseo 自带额度**（默认开）：见上。
-- **自动查询当前账号**（默认开）：Paseo 打开期间每 10 分钟查询一次；其他账号只在手动查询时才查。
-- **额度显示为**：已用（默认，与 Paseo 一致）或剩余。
-- **在 Paseo 额度面板中显示已保存的账号**（默认关）。
-- **aisw 路径**：daemon 所在机器上的可执行文件，默认使用 daemon PATH 上的 `aisw`。
+## 配置前提
 
-## 工作方式与访问范围
+- 需要 Paseo daemon `>=0.22.4`。
+- 每台需要管理的 daemon 主机上都需安装 `aisw` 命令行工具，以及对应的官方 `agy` 和/或 `codex` CLI（若 `aisw` 不在 daemon 的 `PATH` 中，可在插件设置里指定路径）。
+- 可先在终端运行 `aisw agy save <name>` 或 `aisw codex save <name>` 保存现有登录，也可以直接在“使用情况”浮窗中添加账号。
+- 目前已在 Linux 上验证。macOS 与 Windows 依赖官方 CLI 的文件凭据存储（Codex 需配置 `cli_auth_credentials_store = "file"`）。
+- 默认情况下，插件首次运行时会通过 Paseo 配置接口关闭一次 daemon 的“Check usage”，避免与自带额度重复。侧边栏里 Paseo 自带的 Usage 行是按设备保存的显示项，插件无法修改；如果仍然显示，请在 Usage 设置中关闭“Show in sidebar”。
 
-插件只在 daemon 所在机器上运行 `aisw --json ...`，并通过 Paseo 自己的配置接口修改 daemon 的额度设置。aisw 在私有存储和 live HOME 之间复制官方 CLI 的本地登录文件，额度也由官方 CLI 自己查询（`agy usage`、`codex app-server`）。插件和 aisw 都不调用厂商接口，不向外发送数据，也不会把凭据读进 Paseo。最近一次的额度结果（不含凭据）保存在 daemon 的插件数据目录里，重启后仍然可见。
+## 主要功能
 
-额度查询逐个账号串行执行，一分钟内的结果会直接复用。插件不会自动切换账号。
+- **侧边栏摘要**：样式与 Paseo 原生额度行一致，展示各服务图标及当前账号已钉选窗口的额度百分比，额度偏低时以黄/红色提示。
+- **使用情况浮窗**：点击侧边栏摘要在页面上方浮出，标题为“使用情况”加主机名。连接多台 Paseo 主机时，可在顶部切换主机，分别查看和管理各主机上的账号（目标主机需安装本插件与 `aisw`）。
+- **按设备钉选**：展开当前账号后，可为每个额度窗口（以及 Codex Credits）单独钉选或取消钉选，决定侧边栏摘要显示哪些项；切换账号后自动跟随新账号生效。
+- **浮窗内官方登录向导**：与终端执行 `aisw <provider> add` 一致，按官方提供的登录方式在隔离 HOME 中完成登录（Antigravity：使用 Google 登录；Codex：使用 ChatGPT 登录、设备码或 API key），支持按邮箱自动命名、改名、重复账号提示，同时保留可复制的终端命令。
+- **安全切换提醒**：在当前设备首次点击“切换”时，会弹出安全提醒，建议先中断与原账号相关的正在运行的 agent 工作，切换后再对原对话执行 reload 或 fork，以降低潜在的封号或凭据冲突风险。所有账号切换均由用户手动触发，不会自动换号。
 
-## 限制
+## 设置项
 
-- 切换只影响新会话。该服务下正在运行的 agent 和 CLI 会话要重启后才会使用新账号。
-- Antigravity 每个账号查询额度大约需要十秒。
-- 目前只在 Linux 上测试过，macOS 和 Windows 取决于 aisw 在这些系统上的支持情况。
+- **替代 Paseo 自带额度**（默认开）：首次启用时关闭 daemon 的“Check usage”一次，关闭此开关后恢复原设置。
+- **自动查询当前账号**（默认开）：Paseo 打开期间每 10 分钟通过官方 CLI 自动刷新一次当前生效账号；其他账号仅在手动触发时查询。
+- **额度显示为**：按“已用”（默认，与 Paseo 一致）或“剩余”百分比展示。
+- **在 Paseo 额度面板中显示已保存的账号**（默认关）：开启后将非当前账号作为手动刷新来源接入 Paseo 原生额度面板。
+- **aisw 路径**：daemon 主机上 `aisw` 可执行文件的名称或绝对路径（默认 `aisw`）。
+
+## 数据访问与存储
+
+- 仅在 daemon 主机上调用 `aisw --json ...` 与 `aisw <provider> add ...`。
+- 读取 daemon 的 `server-id` 文件，用于在多主机模式下将请求路由到所选主机。
+- 在“替代 Paseo 自带额度”开关切换时，通过 Paseo 配置接口修改 `daemon.usage.enabled`。
+- 在 `~/.paseo/plugin-data/aisw/` 保存最近一次额度结果与接管标记（不含任何凭据或 token），用于 daemon 重启后保留展示。
+- 在 Paseo 设备设置中保存当前设备的侧边栏钉选项和首次切换提醒已读状态。
+- 当你在异地浏览器完成 Codex ChatGPT 登录并粘贴 `http://localhost:1455/auth/callback?...` 回调地址时，插件仅验证并向 daemon 本机回环端口转发该回调；使用 API key 登录时，密钥仅通过标准输入传给 `codex login --with-api-key` 一次，插件不会保存。
+
+## 已知限制
+
+- 额度查询按单队列串行执行，60 秒内已查询过的结果直接复用。
+- Antigravity 每个账号查询额度通常需要 10 到 14 秒。
+- 切换账号仅对新会话生效。正在运行的 agent 与 CLI 会话会继续使用旧账号，需先中断并在切换后 reload 或 fork 原对话。
+- Antigravity 中不写入本地登录文件的认证方式（Gemini API key 与 Gemini Enterprise Agent Platform）在向导中显示为不可用，因为 `aisw` 无法保存和切换此类凭据。

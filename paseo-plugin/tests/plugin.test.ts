@@ -356,3 +356,10 @@ test("cross-host bridge: aisw.call runs any RPC and reports the daemon's server 
     else process.env.PASEO_HOME = prev;
   }
 });
+
+test("device settings default switchRiskAck to false while keeping existing pins", async () => {
+  const { aiswDeviceSettings, DEFAULT_DEVICE_SETTINGS } = await import("../shared/settings");
+  assert.deepEqual(DEFAULT_DEVICE_SETTINGS, { pins: null, switchRiskAck: false });
+  assert.deepEqual(aiswDeviceSettings.schema.parse({ pins: ["agy:G5h"] }), { pins: ["agy:G5h"], switchRiskAck: false });
+  assert.deepEqual(aiswDeviceSettings.schema.parse({ pins: null, switchRiskAck: true }), { pins: null, switchRiskAck: true });
+});

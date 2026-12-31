@@ -88,6 +88,20 @@ export function usePins() {
 }
 type Pins = ReturnType<typeof usePins> & { allKeys: string[] };
 
+/** Tracks whether the user has acknowledged the first-time switch safety warning on this device. */
+function useSwitchRiskAck() {
+  const settings = useSettings(aiswDeviceSettings);
+  const [ackLocal, setAckLocal] = useState(false);
+  const acknowledged = ackLocal || (settings.status === "ready" && settings.values.switchRiskAck);
+  const acknowledge = () => {
+    setAckLocal(true);
+    if (settings.status === "ready" && !settings.values.switchRiskAck) {
+      void settings.save({ ...settings.values, switchRiskAck: true }, settings.revision);
+    }
+  };
+  return { acknowledged, acknowledge };
+}
+
 function useStyles(theme: PluginTheme, compact: boolean) {
   return useMemo(() => {
     const c = theme.colors;
@@ -133,6 +147,7 @@ function useStyles(theme: PluginTheme, compact: boolean) {
         backgroundColor: live ? c.surface2 : "transparent",
       }),
       confirm: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, padding: 10, borderRadius: 8, backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1 },
+      riskConfirm: { gap: 8, padding: 12, borderRadius: 10, backgroundColor: c.surface0, borderColor: c.statusWarning, borderWidth: 1 },
       dot: (live: boolean) => ({ width: 8, height: 8, borderRadius: 4, backgroundColor: live ? c.statusSuccess : c.border }),
       badge: { backgroundColor: c.accent, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
       badgeText: { color: c.accentForeground, fontSize: 12, fontWeight: "600" as const },
@@ -304,11 +319,13 @@ function AccountRow(props: {
   display: Display;
   switching: boolean;
   checking: boolean;
+  switchRiskAck: boolean;
   pins?: Pins;
+  onAckSwitchRisk(): void;
   onUse(): void;
   onCheck(): void;
 }) {
-  const { s, t, a, entry, now, display, switching, checking, onUse } = props;
+  const { s, t, a, entry, now, display, switching, checking, switchRiskAck, onAckSwitchRisk, onUse } = props;
   const [open, setOpen] = useState(a.active);
   const [confirming, setConfirming] = useState(false);
   const hasQuota = !!entry && !entry.result.error && (entry.result.windows ?? []).length > 0;
@@ -378,20 +395,43 @@ function AccountRow(props: {
         </Pressable>
       ) : null}
       {confirming ? (
-        <View style={[s.confirm, s.narrow ? { flexDirection: "column", alignItems: "stretch" } : { marginLeft: 18 }]}>
-          <Text style={[s.small, s.narrow ? null : { flex: 1 }]}>{t("switchBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
-          <View style={[s.row, { justifyContent: "flex-end" }]}>
-            <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
-            <Button
-              s={s}
-              label={t("switchConfirm")}
-              onPress={() => {
-                setConfirming(false);
-                onUse();
-              }}
-            />
+        !switchRiskAck ? (
+          <View style={[s.riskConfirm, s.narrow ? null : { marginLeft: 18 }]}>
+            <View style={s.row}>
+              <Icon name="TriangleAlert" size={16} color={s.c.statusWarning} />
+              <Text style={[s.name, { color: s.c.statusWarning, flex: 1 }]}>{t("switchFirstTitle")}</Text>
+            </View>
+            <Text style={s.small}>{t("switchFirstBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
+            <Text style={s.tiny}>{t("switchFirstWhy")}</Text>
+            <View style={[s.row, { justifyContent: "flex-end", flexWrap: "wrap" }]}>
+              <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
+              <Button
+                s={s}
+                label={t("switchFirstConfirm")}
+                onPress={() => {
+                  setConfirming(false);
+                  onAckSwitchRisk();
+                  onUse();
+                }}
+              />
+            </View>
           </View>
-        </View>
+        ) : (
+          <View style={[s.confirm, s.narrow ? { flexDirection: "column", alignItems: "stretch" } : { marginLeft: 18 }]}>
+            <Text style={[s.small, s.narrow ? null : { flex: 1 }]}>{t("switchBody", { name: a.name, provider: PROVIDER_TITLE[a.provider] })}</Text>
+            <View style={[s.row, { justifyContent: "flex-end" }]}>
+              <Button s={s} ghost label={t("cancel")} onPress={() => setConfirming(false)} />
+              <Button
+                s={s}
+                label={t("switchConfirm")}
+                onPress={() => {
+                  setConfirming(false);
+                  onUse();
+                }}
+              />
+            </View>
+          </View>
+        )
       ) : null}
       {open ? (
         <QuotaDetails
@@ -731,6 +771,7 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
   const { width } = useWindowDimensions();
   const s = useStyles(theme, layout.compact || width < 640);
   const pinsApi = usePins();
+  const switchRisk = useSwitchRiskAck();
   const toast = useToast();
   const qc = useQueryClient();
   const { serverId, call } = useHostApi();
@@ -826,7 +867,9 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
                     display={display}
                     switching={switchTo.isPending}
                     checking={pending.has(targetKey(a))}
+                    switchRiskAck={switchRisk.acknowledged}
                     pins={pins}
+                    onAckSwitchRisk={switchRisk.acknowledge}
                     onUse={() => switchTo.mutate(a)}
                     onCheck={() => refresh.mutate([{ provider: a.provider, name: a.name }])}
                   />

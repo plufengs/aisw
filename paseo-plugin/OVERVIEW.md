@@ -1,27 +1,47 @@
-aisw accounts is an upgraded usage view for Paseo with multi-account management for Antigravity (`agy`) and OpenAI Codex (`codex`) subscriptions on the daemon host. It is a front end for the aisw command line tool, which must be installed on the daemon host.
+aisw Accounts is a multi-account usage and account-switching view for Paseo. It lets you check quotas across saved Antigravity (`agy`) and OpenAI Codex (`codex`) subscription accounts, add new accounts through the official sign-in flows, and switch the live login on each Paseo daemon host.
 
-## What it adds
+## How it works
 
-- **Sidebar summary** in the style of Paseo's usage row: each provider's icon with the live account's pinned quota values, colored when a window runs low.
-- **Usage window**: pressing the summary opens a window floating over the page, titled Usage with the host name like Paseo's usage window. With several hosts configured, pick one at the top to see the accounts on that host (aisw must be installed there). Every saved account takes one line (alias, plan, email, compact quota values; the live account first and expanded). Expand an account for each window's bar and reset time, check it again, or switch to it after an inline confirmation. On the live account, a pin beside each window (and Codex credits) chooses what the sidebar summary shows, per device. Add account mirrors the official sign-in, like `aisw <provider> add` in a terminal: choose the service, then one of its official options (Antigravity: Continue with Google; Codex: Sign in with ChatGPT, device code, or API key), finish it in the window, and the account is named after its email automatically; rename it if you like. Options whose credentials are not saved by the CLI (Gemini API key, Agent Platform) are shown but cannot be managed by aisw. The official CLI runs in an isolated home, so the live login is not touched.
-- **Replaces Paseo's built-in usage** by default: it turns the daemon's "Check usage" off through Paseo's config API once, when the plugin first runs. Paseo's own Usage row in the sidebar is a per-device choice that plugins cannot change; if it is still shown, turn off Usage settings > Show in sidebar. Turning the plugin setting off restores Check usage.
+The plugin is a Paseo front end for the `aisw` command-line tool running on the daemon host. Every network request, login, token refresh, and quota check is performed by the official `agy` and `codex` CLIs (`agy usage`, `agy acp --login`, `codex app-server`, and `codex login`). `aisw` only copies official local login files between a private local store and the active home directory, and runs non-live checks or sign-ins in temporary isolated homes (`HOME` or `CODEX_HOME`).
+
+Neither the plugin nor `aisw` calls vendor APIs directly, impersonates official clients, or sends credentials into Paseo or external services.
+
+## Setup
+
+- Requires Paseo daemon `>=0.22.4`.
+- Requires the `aisw` CLI and the official `agy` and/or `codex` CLIs to be available on each daemon host you want to manage (configure the binary path in plugin settings if `aisw` is not on the daemon's `PATH`).
+- Save your current logins with `aisw agy save <name>` or `aisw codex save <name>`, or add accounts directly inside the Usage window.
+- Tested on Linux. macOS and Windows depend on file-based credential storage in the official CLIs (for Codex, `cli_auth_credentials_store = "file"`).
+- By default, the plugin turns off the daemon's built-in "Check usage" setting once through Paseo's config API so quotas are not duplicated. Paseo's own Usage row in the sidebar is a per-device option that plugins cannot change; if it is still visible, disable it in Usage settings > Show in sidebar.
+
+## Features
+
+- **Sidebar summary**: renders each provider's icon with your pinned quota windows for the active account, highlighting low windows in yellow or red.
+- **Floating Usage window**: opens from the sidebar summary with the title "Usage" and the selected host name. When multiple Paseo hosts are connected, a host picker lets you inspect and switch accounts on each host that has the plugin and `aisw` installed.
+- **Per-device pins**: expand the active account to pin or unpin individual quota windows (and Codex credits) for the sidebar summary on that device. Pins follow the active account when you switch.
+- **In-window sign-in wizard**: add accounts using the official options (Antigravity: Continue with Google; Codex: Sign in with ChatGPT, device code, or API key) inside an isolated home, with automatic email-based naming, inline renaming, duplicate detection, and copyable terminal commands.
+- **Safe switching**: the first time you click Switch on a device, the plugin displays a safety reminder advising you to stop running agent work on the previous account before switching and then reload or fork existing conversations afterward. Account switching is always manual.
 
 ## Settings
 
-- **Replace Paseo's usage** (on): see above.
-- **Check live accounts automatically** (on): every 10 minutes while Paseo is open. Other accounts are checked only when you ask.
-- **Show quota as** used (default, like Paseo) or remaining.
-- **Show saved accounts in Paseo's usage panel** (off).
-- **aisw path**: the executable on the daemon host (default `aisw` on the daemon's PATH).
+- **Replace Paseo's usage** (on): disables the daemon's built-in "Check usage" once when first enabled, and restores its previous value if turned off.
+- **Check live accounts automatically** (on): refreshes only active accounts every 10 minutes while Paseo is open, via the official CLI. Non-active accounts are checked only on demand.
+- **Show quota as**: display percentages as used (default) or remaining.
+- **Show saved accounts in Paseo's usage panel** (off): optionally exposes non-active saved accounts as manual usage sources in Paseo's built-in usage panel.
+- **aisw path**: executable name or absolute path to `aisw` on the daemon host (default `aisw`).
 
-## How it works and what it touches
+## Data access and storage
 
-The plugin only runs `aisw --json ...` on the daemon host, and changes the daemon's usage setting through Paseo's own config API. aisw copies the official CLIs' local login files between a private store and the live home, and asks the official CLIs themselves for quota (`agy usage`, `codex app-server`). Neither the plugin nor aisw calls vendor APIs, sends data anywhere, or reads credentials into Paseo. The last quota readings (no credentials) are kept in the daemon's plugin data folder so they survive restarts.
+- Runs `aisw --json ...` and `aisw <provider> add ...` on the daemon host.
+- Reads the daemon's `server-id` file to route multi-host requests to the selected host.
+- Updates `daemon.usage.enabled` through Paseo's config API when "Replace Paseo's usage" toggles.
+- Stores the latest quota readings and takeover state (without credentials or tokens) in `~/.paseo/plugin-data/aisw/` so quota values persist across daemon restarts.
+- Stores sidebar pins and first-switch reminder acknowledgment locally per device in Paseo device settings.
+- During browser-based Codex sign-in from a remote browser, pasting a `http://localhost:1455/auth/callback?...` URL forwards only that local loopback callback URL to the running `codex login` process on the daemon host. API keys entered for `codex login --with-api-key` are piped once to `codex` stdin and never stored by the plugin.
 
-Quota checks run one account at a time, and a reading from the last minute is reused. The plugin never switches accounts on its own.
+## Known limits
 
-## Limits
-
-- Switching changes the login for new sessions. Running agents and CLI sessions of that provider keep the previous account until they are restarted.
-- Antigravity takes about ten seconds per account to report quota.
-- Tested on Linux. macOS and Windows depend on aisw support for those systems.
+- Quota checks run serially, one account at a time, and reuse readings newer than 60 seconds.
+- Antigravity typically takes 10 to 14 seconds per account to report quota.
+- Switching updates credentials for new sessions only. Running agents and CLI sessions keep the previous account until stopped and reloaded or forked.
+- Antigravity sign-in options that do not write local CLI login files (Gemini API key and Gemini Enterprise Agent Platform) are listed as unavailable because `aisw` cannot store or switch them.

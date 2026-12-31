@@ -28,9 +28,11 @@ export type AiswSettingsValues = z.output<typeof aiswSettings.schema>;
 export const DEFAULT_SETTINGS: AiswSettingsValues = aiswSettings.schema.parse({});
 
 /**
- * Per-device display choices (kept by each Paseo client, like Paseo's own usage pins).
- * `pins` lists "<provider>:<window short label>" (e.g. "agy:G5h", "codex:credits") shown in the
- * sidebar summary; null means "not chosen yet": every window is shown.
+ * Per-device display and onboarding choices (kept by each Paseo client, like Paseo's own usage pins).
+ * - `pins` lists "<provider>:<window short label>" (e.g. "agy:G5h", "codex:credits") shown in the
+ *   sidebar summary; null means "not chosen yet": every window is shown.
+ * - `switchRiskAck` records whether the user has acknowledged the first-time account-switch safety
+ *   reminder (stop running agents before switching, then reload or fork conversations).
  */
 export const aiswDeviceSettings = defineSettings({
   id: "device",
@@ -38,5 +40,8 @@ export const aiswDeviceSettings = defineSettings({
   version: 1,
   schema: z.object({
     pins: z.array(z.string()).nullable().default(null),
+    switchRiskAck: z.boolean().default(false),
   }),
 });
+export type AiswDeviceSettingsValues = z.output<typeof aiswDeviceSettings.schema>;
+export const DEFAULT_DEVICE_SETTINGS: AiswDeviceSettingsValues = aiswDeviceSettings.schema.parse({});

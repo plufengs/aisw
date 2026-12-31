@@ -58,9 +58,13 @@
 
 aisw 收到 SIGTERM 时会转发给官方 CLI，等它退出后再收集文件并删除沙箱，所以图形界面可以安全地取消登录。
 
-## Paseo 插件的多主机支持
+## Paseo 插件的多主机支持与安全提醒
 
 每台主机上的 aisw 插件只操作那台机器。客户端里每个安装实例都会用 `aisw.identity`（读取 daemon 的 `server-id`）登记自己，并通过官方的插件订阅接口 `client.subscribe(aisw.call)` 提供一个绑定到本主机的调用通道。服务端的每个 RPC 同时直接注册、也挂在 `aisw.call` 下。浮窗里切换主机时，就用对应安装实例的调用通道，所以请求总在被选中的那台主机上执行；没有安装 aisw 的主机会显示说明。
+
+按设备保存的 `aiswDeviceSettings` 记录两项客户端状态：侧边栏钉选列表 `pins` 与首次切换安全提醒确认状态 `switchRiskAck`。在当前设备首次点击切换按钮时，界面会展示完整的风险提示（提醒先中断原账号相关的 agent 工作，切换后再 reload 或 fork 原对话）；确认切换后记为已读，后续切换显示简洁的行内确认。
+
+插件包目录内提供 512×512 PNG 商店图标（`paseo-plugin/assets/icon.png`，声明于 `paseo-plugin.json` 的 `icon` 字段）以及供 usage source 使用的矢量图标（`assets/icon.svg`），并在 `OVERVIEW.md` / `OVERVIEW.zh-CN.md` 中提供符合 Paseo 商店规范的双语介绍。
 
 ## 给集成方（Paseo 插件等）
 

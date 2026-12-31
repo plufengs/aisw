@@ -2,8 +2,10 @@
   "name": "aisw-paseo-plugin",
   "private": true,
   "version": "0.1.0",
-  "description": "Paseo plugin for aisw: see and switch Antigravity and OpenAI Codex subscription accounts",
+  "license": "MIT",
+  "description": "Paseo plugin for aisw: track quotas and switch Antigravity and OpenAI Codex subscription accounts via the official CLIs",
   "files": [
+    "LICENSE",
     "paseo-plugin.json",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
