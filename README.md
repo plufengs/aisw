@@ -126,12 +126,18 @@ For deeper technical details and JSON schemas, see [docs/design.md](docs/design.
 
 #### Option A: Download from GitHub Releases
 
-Download the binary for your OS and architecture (`linux`, `darwin`, `windows` × `amd64`, `arm64`) from [Releases](https://github.com/<owner>/aisw/releases) and place it on your `PATH` (for example `~/.local/bin/aisw` on Linux/macOS).
+Download the binary for your OS and architecture (`linux`, `darwin`, `windows` × `amd64`, `arm64`) from [Releases](https://github.com/plufengs/aisw/releases) and place it on your `PATH` (for example `~/.local/bin/aisw` on Linux/macOS).
 
-#### Option B: Build from source
+#### Option B: Install with Go
 
 ```bash
-git clone https://github.com/<owner>/aisw.git
+go install github.com/plufengs/aisw/cmd/aisw@latest
+```
+
+#### Option C: Build from source
+
+```bash
+git clone https://github.com/plufengs/aisw.git
 cd aisw
 make install          # builds and installs to ~/.local/bin/aisw
 ```
@@ -158,13 +164,13 @@ Ensure `aisw` is installed and available on the Paseo daemon's `PATH` (or config
 Install **AI Account Switcher** from Paseo **Settings → Plugins**, or via CLI:
 
 ```bash
-paseo plugin add <owner>/aisw
+paseo plugin add plufengs/aisw
 ```
 
 #### Directly from GitHub
 
 ```bash
-paseo plugin install github:<owner>/aisw:paseo-plugin
+paseo plugin install github:plufengs/aisw:paseo-plugin
 ```
 
 #### From a local clone (development)

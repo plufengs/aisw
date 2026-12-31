@@ -13,9 +13,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"aisw/internal/core"
-	"aisw/internal/provider"
-	"aisw/internal/store"
+	"github.com/plufengs/aisw/internal/core"
+	"github.com/plufengs/aisw/internal/provider"
+	"github.com/plufengs/aisw/internal/store"
 )
 
 type app struct {

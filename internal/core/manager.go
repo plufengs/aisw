@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"aisw/internal/fsutil"
-	"aisw/internal/provider"
-	"aisw/internal/store"
+	"github.com/plufengs/aisw/internal/fsutil"
+	"github.com/plufengs/aisw/internal/provider"
+	"github.com/plufengs/aisw/internal/store"
 )
 
 type Manager struct {

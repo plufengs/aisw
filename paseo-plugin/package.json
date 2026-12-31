@@ -3,6 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "license": "MIT",
+  "homepage": "https://github.com/plufengs/aisw#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plufengs/aisw.git",
+    "directory": "paseo-plugin"
+  },
   "description": "Paseo plugin for aisw: track quotas and switch Antigravity and OpenAI Codex subscription accounts via the official CLIs",
   "files": [
     "LICENSE",

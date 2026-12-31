@@ -126,12 +126,18 @@
 
 #### 方式一：下载 GitHub Releases 预编译二进制
 
-前往 [Releases](https://github.com/<owner>/aisw/releases) 下载对应系统与架构（`linux`、`darwin`、`windows` × `amd64`、`arm64`）的二进制文件，并放到 `PATH` 中（例如 Linux/macOS 下的 `~/.local/bin/aisw`）。
+前往 [Releases](https://github.com/plufengs/aisw/releases) 下载对应系统与架构（`linux`、`darwin`、`windows` × `amd64`、`arm64`）的二进制文件，并放到 `PATH` 中（例如 Linux/macOS 下的 `~/.local/bin/aisw`）。
 
-#### 方式二：从源码编译安装
+#### 方式二：通过 `go install` 安装
 
 ```bash
-git clone https://github.com/<owner>/aisw.git
+go install github.com/plufengs/aisw/cmd/aisw@latest
+```
+
+#### 方式三：从源码编译安装
+
+```bash
+git clone https://github.com/plufengs/aisw.git
 cd aisw
 make install          # 编译并安装到 ~/.local/bin/aisw
 ```
@@ -158,13 +164,13 @@ aisw doctor
 在 Paseo **设置 → 插件（Settings → Plugins）** 中搜索安装 **AI 账号切换**（英文界面为 **AI Account Switcher**），或运行：
 
 ```bash
-paseo plugin add <owner>/aisw
+paseo plugin add plufengs/aisw
 ```
 
 #### 直接通过 GitHub 仓库安装
 
 ```bash
-paseo plugin install github:<owner>/aisw:paseo-plugin
+paseo plugin install github:plufengs/aisw:paseo-plugin
 ```
 
 #### 本地目录安装（开发调试）

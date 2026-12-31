@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"aisw/internal/provider"
-	"aisw/internal/store"
+	"github.com/plufengs/aisw/internal/provider"
+	"github.com/plufengs/aisw/internal/store"
 )
 
 // fakeAgy mimics agy 1.6.5: the unified slot is read only while the

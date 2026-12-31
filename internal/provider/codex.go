@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"aisw/internal/fsutil"
+	"github.com/plufengs/aisw/internal/fsutil"
 )
 
 // Codex is the OpenAI Codex CLI (`codex`). Its login lives in

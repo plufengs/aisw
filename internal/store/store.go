@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"aisw/internal/fsutil"
+	"github.com/plufengs/aisw/internal/fsutil"
 )
 
 // Creds maps a credential slot (file name) to its contents. Absent slot = no file.

@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"aisw/internal/cli"
+	"github.com/plufengs/aisw/internal/cli"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".

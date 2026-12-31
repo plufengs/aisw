@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"aisw/internal/fsutil"
+	"github.com/plufengs/aisw/internal/fsutil"
 )
 
 // Agy is the Antigravity CLI (`agy`).
