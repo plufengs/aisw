@@ -16,7 +16,7 @@
 | `save` | 把 live 凭据复制到存储。 |
 | `use` | 先 sync live 凭据，再把 live 凭据备份到 `.backups`，然后把目标账号写入 live（目标没有的槽位会被删除），最后调用 provider 的 `Finalize`。 |
 | `usage` | 逐个账号串行查询。live 账号直接在 live 环境中查询，之后再 sync 一次；其他账号在各自的沙箱里查询，官方 CLI 刷新过的凭据会写回存储。 |
-| sync | live 凭据的身份（email + account id）如果和某个已保存账号一致，就把 live 内容写回该账号。每个会修改状态的命令开始前都会先 sync。 |
+| sync | live 凭据的身份（email + account id）如果和某个已保存账号一致，就把 live 内容写回该账号；如果 live 凭据有效、尚未入库且未被用户显式 `remove`，则按邮箱前缀自动命名并纳管到存储（实现新机器安装即用）。`list`、`current`、`usage`、`use` 开始前都会先 sync。 |
 
 并发方面，每个 provider 一个基于 `O_EXCL` 的锁文件（`<store>/<provider>/.lock`）。`add` 的交互登录阶段不持锁。
 

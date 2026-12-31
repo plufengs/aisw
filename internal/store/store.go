@@ -137,6 +137,83 @@ func (s Store) Lock(p string) (func(), error) {
 	return fsutil.Lock(filepath.Join(s.ProviderDir(p), ".lock"), 3*time.Minute, 15*time.Minute)
 }
 
+func (s Store) dismissedPath(p string) string {
+	return filepath.Join(s.ProviderDir(p), ".dismissed")
+}
+
+func (s Store) readDismissed(p string) (map[string]bool, error) {
+	b, ok, err := fsutil.ReadIfExists(s.dismissedPath(p))
+	if err != nil || !ok {
+		return map[string]bool{}, err
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if k := strings.TrimSpace(line); k != "" {
+			out[k] = true
+		}
+	}
+	return out, nil
+}
+
+func (s Store) writeDismissed(p string, keys map[string]bool) error {
+	if len(keys) == 0 {
+		return fsutil.RemoveIfExists(s.dismissedPath(p))
+	}
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
+	}
+	sort.Strings(list)
+	return fsutil.WriteFileAtomic(s.dismissedPath(p), []byte(strings.Join(list, "\n")+"\n"), 0o600)
+}
+
+// IsDismissed reports whether the user explicitly removed this live identity
+// and therefore opted it out of automatic adoption.
+func (s Store) IsDismissed(p, key string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	m, err := s.readDismissed(p)
+	if err != nil {
+		return false, err
+	}
+	return m[key], nil
+}
+
+// Dismiss records an identity key so auto-adoption does not resurrect an
+// account the user explicitly removed.
+func (s Store) Dismiss(p, key string) error {
+	if key == "" {
+		return nil
+	}
+	m, err := s.readDismissed(p)
+	if err != nil {
+		return err
+	}
+	if m[key] {
+		return nil
+	}
+	m[key] = true
+	return s.writeDismissed(p, m)
+}
+
+// Undismiss clears an identity key after the user explicitly saves, adds, or
+// imports that account again.
+func (s Store) Undismiss(p, key string) error {
+	if key == "" {
+		return nil
+	}
+	m, err := s.readDismissed(p)
+	if err != nil {
+		return err
+	}
+	if !m[key] {
+		return nil
+	}
+	delete(m, key)
+	return s.writeDismissed(p, m)
+}
+
 // NewSpecialDir creates <provider>/<kind>/<label> (e.g. .backups/20261230-142000).
 func (s Store) NewSpecialDir(p, kind, label string) (string, error) {
 	d := filepath.Join(s.ProviderDir(p), kind, label)

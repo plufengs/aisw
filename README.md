@@ -89,7 +89,7 @@ Every provider defines three things: its **credential slots**, how to build a **
 
 | Operation | Internal Behavior |
 | --- | --- |
-| `sync` | Inspects the live credential's identity (`email` + `account_id`). If it matches a saved account, copies the latest live files back to the store so refreshed tokens are never lost. Runs automatically before mutations. |
+| `sync` | Inspects the live credential's identity (`email` + `account_id`). If it matches a saved account, copies the latest live files back to the store so refreshed tokens are never lost. If a recognizable live login is not yet saved (and was not explicitly removed with `remove`), automatically adopts it under an email-based name so existing logins work immediately on a new machine. Runs automatically before `list`, `current`, `usage`, and `use`. |
 | `save <name>` | Copies the current live credential files into `<store>/<provider>/<name>/`. |
 | `add <name>` | Creates an empty temporary sandbox home, runs the official CLI sign-in inside it, and collects the resulting credential files into the store. Your live login is untouched. Forwarded `SIGTERM` cleanly stops the child CLI and removes the sandbox. |
 | `use <name>` | Runs `sync`, backs up the current live credentials to `.backups/<timestamp>/`, atomically writes the target account's slots into live (removing slots absent from the target), and runs the provider's `Finalize` hook. |
@@ -191,9 +191,12 @@ paseo plugin reload aisw
 # 1. Check your environment and official CLIs
 aisw doctor
 
-# 2. Save your currently logged-in accounts
-aisw agy save personal
-aisw codex save personal
+# 2. List accounts — existing live agy/codex logins are auto-adopted immediately!
+aisw list
+
+# (Optional) Rename an auto-adopted account, or explicitly save under a custom name first
+aisw agy rename alex personal
+# or before first list: aisw agy save personal && aisw codex save personal
 
 # 3. Add a second account in an isolated home (does not touch your live login)
 aisw agy add work

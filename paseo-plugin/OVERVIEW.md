@@ -14,8 +14,8 @@ Neither the plugin nor `aisw` calls vendor APIs directly, impersonates official 
 
 - Requires Paseo daemon `>=0.22.4`.
 - Requires the `aisw` CLI and the official `agy` and/or `codex` CLIs to be available on each daemon host you want to manage (configure the binary path in plugin settings if `aisw` is not on the daemon's `PATH`).
-- Save your current logins with `aisw agy save <name>` or `aisw codex save <name>`, or add accounts directly inside the Usage window.
-- Tested on Linux. macOS and Windows depend on file-based credential storage in the official CLIs (for Codex, `cli_auth_credentials_store = "file"`).
+- Existing file-based `agy` and `codex` logins on the host are automatically adopted under an email-based name on first run, so quotas appear right away; you can rename any account inline inside the Usage window or add more accounts there.
+- Tested on Linux. macOS and Windows depend on file-based credential storage in the official CLIs (for Codex on macOS, set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`).
 - By default, the plugin turns off the daemon's built-in "Check usage" setting once through Paseo's config API so quotas are not duplicated. Paseo's own Usage row in the sidebar is a per-device option that plugins cannot change; if it is still visible, disable it in Usage settings > Show in sidebar.
 
 ## Features

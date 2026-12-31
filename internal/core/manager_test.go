@@ -291,3 +291,92 @@ func TestSaveRefusesDuplicateAndMismatch(t *testing.T) {
 		t.Fatal("overwriting a different account without --force should fail")
 	}
 }
+
+func TestAutoAdoptLiveLoginOnFreshMachine(t *testing.T) {
+	home, st := setup(t)
+	// Existing agy login (unified + marker) on a fresh machine with empty store.
+	app := filepath.Join(home, ".gemini", "antigravity-cli")
+	os.MkdirAll(app, 0o700)
+	os.WriteFile(filepath.Join(app, "antigravity-oauth-token-unified"), agyTok("Alice.Chen@Example.com", true), 0o600)
+	os.WriteFile(filepath.Join(home, ".gemini", "antigravity-unified-session"), nil, 0o600)
+
+	agy := &Manager{Store: st, P: provider.Agy{}}
+	accts, err := agy.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accts) != 1 || accts[0].Name != "alice.chen" || !accts[0].Active || accts[0].Email != "Alice.Chen@Example.com" {
+		t.Fatalf("expected auto-adopted agy live account, got %+v", accts)
+	}
+	// Usage works immediately without manual save.
+	res, err := agy.Usage(context.Background(), nil)
+	if err != nil || len(res) != 1 || res[0].Error != "" || !res[0].Active || res[0].Name != "alice.chen" {
+		t.Fatalf("usage after auto-adopt: err=%v res=%+v", err, res)
+	}
+
+	// Existing codex login on a fresh machine: auto-adopted via Usage directly too.
+	codexDir := filepath.Join(home, ".codex")
+	os.MkdirAll(codexDir, 0o700)
+	tok := jwt(map[string]any{"email": "dev@acme.io", "https://api.openai.com/auth": map[string]any{"chatgpt_plan_type": "plus"}})
+	os.WriteFile(filepath.Join(codexDir, "auth.json"),
+		[]byte(`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"`+tok+`","access_token":"a","refresh_token":"r0","account_id":"dev"}}`), 0o600)
+	cdx := &Manager{Store: st, P: provider.Codex{}}
+	cres, err := cdx.Usage(context.Background(), nil)
+	if err != nil || len(cres) != 1 || cres[0].Error != "" || !cres[0].Active || cres[0].Name != "dev" {
+		t.Fatalf("codex usage auto-adopt: err=%v res=%+v", err, cres)
+	}
+}
+
+func TestAutoAdoptRespectsRemoveAndPreservesExternalLoginOnUse(t *testing.T) {
+	home, st := setup(t)
+	app := filepath.Join(home, ".gemini", "antigravity-cli")
+	os.MkdirAll(app, 0o700)
+	os.WriteFile(filepath.Join(app, "antigravity-oauth-token-unified"), agyTok("me@x.com", true), 0o600)
+	os.WriteFile(filepath.Join(home, ".gemini", "antigravity-unified-session"), nil, 0o600)
+
+	m := &Manager{Store: st, P: provider.Agy{}}
+	accts, err := m.List()
+	if err != nil || len(accts) != 1 || accts[0].Name != "me" {
+		t.Fatalf("auto-adopt: err=%v accts=%+v", err, accts)
+	}
+	// Explicitly removing the live account must NOT resurrect it on next List.
+	if err := m.Remove("me"); err != nil {
+		t.Fatal(err)
+	}
+	accts, err = m.List()
+	if err != nil || len(accts) != 0 {
+		t.Fatalf("removed live account was resurrected: err=%v accts=%+v", err, accts)
+	}
+	// Explicit Save re-enables it under the chosen name.
+	if _, err := m.Save("personal", false); err != nil {
+		t.Fatal(err)
+	}
+	// User logs into a different account directly via official CLI, then switches back via Use:
+	// the externally signed-in account must be auto-adopted before switching away so it isn't lost.
+	os.WriteFile(filepath.Join(app, "antigravity-oauth-token-unified"), agyTok("other@x.com", true), 0o600)
+	if _, err := m.Use("personal"); err != nil {
+		t.Fatal(err)
+	}
+	accts, err = m.List()
+	if err != nil || len(accts) != 2 {
+		t.Fatalf("expected both personal and auto-adopted other, got err=%v accts=%+v", err, accts)
+	}
+	if !st.Has("agy", "other") || !st.Has("agy", "personal") {
+		t.Fatalf("missing expected accounts in store: %+v", accts)
+	}
+}
+
+func TestSuggestName(t *testing.T) {
+	if got := suggestName(provider.Identity{Email: "Alex+Work@Example.com"}, map[string]bool{}); got != "alex-work" {
+		t.Fatalf("got %q", got)
+	}
+	if got := suggestName(provider.Identity{Email: "alex@x.com"}, map[string]bool{"alex": true, "alex-2": true}); got != "alex-3" {
+		t.Fatalf("got %q", got)
+	}
+	if got := suggestName(provider.Identity{Kind: "apikey"}, map[string]bool{}); got != "apikey" {
+		t.Fatalf("got %q", got)
+	}
+	if got := suggestName(provider.Identity{}, map[string]bool{}); got != "default" {
+		t.Fatalf("got %q", got)
+	}
+}

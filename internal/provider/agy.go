@@ -49,7 +49,11 @@ func (Agy) LiveEnv() (Env, error) {
 	if err != nil {
 		return Env{}, err
 	}
-	return Env{Root: home, Live: true}, nil
+	return Env{
+		Root:  home,
+		Live:  true,
+		Unset: []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE"},
+	}, nil
 }
 
 // NewSandbox builds a throwaway HOME. The OS keyring is per user, not per HOME,

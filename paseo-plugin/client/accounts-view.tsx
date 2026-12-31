@@ -236,7 +236,7 @@ function PinButton({ s, t, pinned, onPress }: { s: Styles; t: T; pinned: boolean
   );
 }
 
-function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }: {
+function QuotaDetails({ s, t, a, entry, now, onCheck, onRename, checking, renaming, display, pins }: {
   s: Styles;
   t: T;
   display: Display;
@@ -244,11 +244,16 @@ function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }:
   entry: CachedUsage | undefined;
   now: number;
   onCheck(): void;
+  onRename(to: string): Promise<void>;
   checking: boolean;
+  renaming: boolean;
   /** Live account only: pins choose what the sidebar summary shows. */
   pins?: Pins;
 }) {
   const credits = creditsOf(entry?.result.notes);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(a.name);
+  const nameOk = ACCOUNT_NAME_RE.test(draftName);
   return (
     <View style={{ gap: s.narrow ? 12 : 8, paddingTop: 6, paddingLeft: s.narrow ? 0 : 18 }}>
       {sortWindows(entry?.result.windows ?? []).map((w) => {
@@ -302,10 +307,48 @@ function QuotaDetails({ s, t, a, entry, now, onCheck, checking, display, pins }:
             {n}
           </Text>
         ))}
-      <View style={[s.row, { justifyContent: "space-between" }]}>
+      <View style={[s.row, { justifyContent: "space-between", flexWrap: "wrap" }]}>
         <Text style={s.tiny}>{entry ? t("lastChecked", { when: relTime(entry.fetchedAt, now) }) : t("neverChecked")}</Text>
-        <Button s={s} ghost label={t("checkOne")} onPress={onCheck} disabled={checking} />
+        <View style={s.row}>
+          {!editingName ? (
+            <Button
+              s={s}
+              ghost
+              label={t("renameAction")}
+              onPress={() => {
+                setDraftName(a.name);
+                setEditingName(true);
+              }}
+              disabled={renaming || checking}
+            />
+          ) : null}
+          <Button s={s} ghost label={t("checkOne")} onPress={onCheck} disabled={checking} />
+        </View>
       </View>
+      {editingName ? (
+        <View style={{ gap: 6 }}>
+          <View style={[s.row, s.narrow ? { flexWrap: "wrap" } : null]}>
+            <TextInput
+              accessibilityLabel={t("accountName")}
+              value={draftName}
+              onChangeText={(v: string) => setDraftName(v.trim())}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={s.input}
+            />
+            <Button s={s} ghost label={t("cancel")} onPress={() => setEditingName(false)} disabled={renaming} />
+            <Button
+              s={s}
+              label={t("rename")}
+              disabled={!nameOk || draftName === a.name || renaming}
+              onPress={() => {
+                void onRename(draftName).then(() => setEditingName(false));
+              }}
+            />
+          </View>
+          {draftName && !nameOk ? <Text style={s.danger}>{t("nameInvalid")}</Text> : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -319,13 +362,15 @@ function AccountRow(props: {
   display: Display;
   switching: boolean;
   checking: boolean;
+  renaming: boolean;
   switchRiskAck: boolean;
   pins?: Pins;
   onAckSwitchRisk(): void;
   onUse(): void;
   onCheck(): void;
+  onRename(to: string): Promise<void>;
 }) {
-  const { s, t, a, entry, now, display, switching, checking, switchRiskAck, onAckSwitchRisk, onUse } = props;
+  const { s, t, a, entry, now, display, switching, checking, renaming, switchRiskAck, onAckSwitchRisk, onUse } = props;
   const [open, setOpen] = useState(a.active);
   const [confirming, setConfirming] = useState(false);
   const hasQuota = !!entry && !entry.result.error && (entry.result.windows ?? []).length > 0;
@@ -442,7 +487,9 @@ function AccountRow(props: {
           now={now}
           display={display}
           onCheck={props.onCheck}
+          onRename={props.onRename}
           checking={checking}
+          renaming={renaming}
           pins={a.active ? props.pins : undefined}
         />
       ) : null}
@@ -793,6 +840,14 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
     onError: (e) => toast.error((e as Error).message),
     onSettled: () => qc.invalidateQueries({ queryKey: SNAPSHOT_KEY }),
   });
+  const renameAccount = useMutation({
+    mutationFn: ({ a, to }: { a: Account; to: string }) => call(renameRpc, { provider: a.provider, from: a.name, to }),
+    onSuccess: (_res, { to }) => {
+      toast.show(t("renamed", { name: to }), { variant: "success" });
+    },
+    onError: (e) => toast.error((e as Error).message),
+    onSettled: () => qc.invalidateQueries({ queryKey: SNAPSHOT_KEY }),
+  });
 
   const data = snap.data;
   const now = Date.now();
@@ -867,11 +922,15 @@ export function AccountsView({ theme, layout }: AccountsViewProps) {
                     display={display}
                     switching={switchTo.isPending}
                     checking={pending.has(targetKey(a))}
+                    renaming={renameAccount.isPending}
                     switchRiskAck={switchRisk.acknowledged}
                     pins={pins}
                     onAckSwitchRisk={switchRisk.acknowledge}
                     onUse={() => switchTo.mutate(a)}
                     onCheck={() => refresh.mutate([{ provider: a.provider, name: a.name }])}
+                    onRename={async (to) => {
+                      await renameAccount.mutateAsync({ a, to });
+                    }}
                   />
                 ))
               : null}

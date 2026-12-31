@@ -89,7 +89,7 @@
 
 | 操作 | 内部机制 |
 | --- | --- |
-| `sync` | 比对当前 live 凭据的身份（`email` + `account_id`）。若匹配到某个已保存账号，则把 live 中已刷新的最新文件写回存储，防止刷新后的 token 丢失。所有修改状态的操作前都会先执行。 |
+| `sync` | 比对当前 live 凭据的身份（`email` + `account_id`）。若匹配到某个已保存账号，则把 live 中已刷新的最新文件写回存储，防止刷新后的 token 丢失；若本机已有可识别的 live 登录且尚未入库（且未被用户显式 `remove`），则按邮箱前缀自动命名并纳管，实现新机器安装即用。`list`、`current`、`usage`、`use` 执行前都会自动触发。 |
 | `save <name>` | 将当前 live 登录文件复制到 `<store>/<provider>/<name>/`。 |
 | `add <name>` | 创建空白临时沙箱 HOME，在其中运行官方 CLI 登录流程，登录后收回沙箱里生成的凭据文件，全程不碰当前 live 登录。收到 `SIGTERM` 时会转发给子进程，等待退出后清理沙箱。 |
 | `use <name>` | 先执行 `sync`，将当前 live 登录备份到 `.backups/<时间戳>/`，再把目标账号的凭据槽位原子写入 live（并清除目标账号不存在的旧槽位），最后执行 provider 的 `Finalize` 收尾逻辑。 |
@@ -191,9 +191,12 @@ paseo plugin reload aisw
 # 1. 检查本机环境与官方 CLI 配置
 aisw doctor
 
-# 2. 保存当前已登录的账号
-aisw agy save personal
-aisw codex save personal
+# 2. 查看账号——本机已登录的 agy/codex 账号会自动识别并纳管，安装即用
+aisw list
+
+# （可选）给自动纳管的账号改名，或在首次 list 前直接用自定义名字保存
+aisw agy rename alex personal
+# 或首次前运行：aisw agy save personal && aisw codex save personal
 
 # 3. 在隔离 HOME 中添加第二个账号（不影响当前 live 登录）
 aisw agy add work

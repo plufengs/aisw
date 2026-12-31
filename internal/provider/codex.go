@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -359,7 +360,7 @@ func (c Codex) Check(env Env) []string {
 		w = append(w, "codex not found in PATH")
 	}
 	cfg, _, _ := fsutil.ReadIfExists(filepath.Join(env.Root, "config.toml"))
-	mode := "file (default)"
+	mode := ""
 	if m := credStoreRE.FindSubmatch(cfg); m != nil {
 		mode = string(m[1])
 	}
@@ -369,6 +370,10 @@ func (c Codex) Check(env Env) []string {
 		w = append(w, `live codex uses cli_auth_credentials_store = "keyring": aisw switches auth.json and cannot take effect; set it to "file"`)
 	case mode == "auto" && !hasAuth:
 		w = append(w, `live codex uses cli_auth_credentials_store = "auto" and has no auth.json (credential likely in the OS keyring); set it to "file" for aisw`)
+	case runtime.GOOS == "darwin" && mode != "file" && !hasAuth:
+		if exec.Command("security", "find-generic-password", "-s", "Codex Auth").Run() == nil {
+			w = append(w, `live codex login is stored in macOS Keychain (no auth.json): add cli_auth_credentials_store = "file" to ~/.codex/config.toml and re-login so aisw can manage it`)
+		}
 	}
 	return w
 }

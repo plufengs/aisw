@@ -17,6 +17,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -139,27 +142,90 @@ func (m *Manager) matchSaved(c store.Creds) (string, error) {
 	return "", nil
 }
 
+var nonNameCharsRE = regexp.MustCompile(`[^a-z0-9._-]+`)
+
+// suggestName picks a valid, unused account name from an identity (email local
+// part, falling back to kind or "default"), matching the Paseo add-account wizard.
+func suggestName(id provider.Identity, taken map[string]bool) string {
+	raw := id.Email
+	if i := strings.IndexByte(raw, '@'); i >= 0 {
+		raw = raw[:i]
+	}
+	clean := func(s string) string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		s = nonNameCharsRE.ReplaceAllString(s, "-")
+		s = strings.TrimFunc(s, func(r rune) bool {
+			return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+		})
+		if len(s) > 56 {
+			s = s[:56]
+		}
+		return s
+	}
+	base := clean(raw)
+	if base == "" {
+		base = clean(id.Kind)
+	}
+	if base == "" {
+		base = "default"
+	}
+	if !taken[base] && store.ValidateName(base) == nil {
+		return base
+	}
+	for n := 2; ; n++ {
+		cand := base + "-" + strconv.Itoa(n)
+		if !taken[cand] && store.ValidateName(cand) == nil {
+			return cand
+		}
+	}
+}
+
 // syncLive copies refreshed live credentials back into their saved account.
+// If the live login is identifiable, not yet in the store, and was not
+// explicitly removed by the user, it is automatically adopted under a default
+// name so existing logins work out of the box.
 // Returns the name of the saved account that is live ("" if none).
 func (m *Manager) syncLive() (string, error) {
-	_, lc, _, err := m.live()
+	_, lc, key, err := m.live()
 	if err != nil || len(lc) == 0 {
 		return "", err
 	}
 	name, err := m.matchSaved(lc)
-	if err != nil || name == "" {
-		return "", err
-	}
-	sc, err := m.Store.ReadCreds(m.id(), name, m.P.Slots())
 	if err != nil {
 		return "", err
 	}
-	if !sc.Equal(lc) {
-		if err := m.Store.WriteCreds(m.id(), name, m.P.Slots(), lc); err != nil {
+	if name != "" {
+		sc, err := m.Store.ReadCreds(m.id(), name, m.P.Slots())
+		if err != nil {
 			return "", err
 		}
+		if !sc.Equal(lc) {
+			if err := m.Store.WriteCreds(m.id(), name, m.P.Slots(), lc); err != nil {
+				return "", err
+			}
+		}
+		return name, nil
 	}
-	return name, nil
+	if key == "" {
+		return "", nil
+	}
+	dismissed, err := m.Store.IsDismissed(m.id(), key)
+	if err != nil || dismissed {
+		return "", err
+	}
+	names, err := m.Store.Names(m.id())
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(names))
+	for _, n := range names {
+		taken[n] = true
+	}
+	autoName := suggestName(m.P.Identify(lc), taken)
+	if err := m.Store.WriteCreds(m.id(), autoName, m.P.Slots(), lc); err != nil {
+		return "", err
+	}
+	return autoName, nil
 }
 
 func (m *Manager) lock() (func(), error) { return m.Store.Lock(m.id()) }
@@ -240,6 +306,7 @@ func (m *Manager) Save(name string, force bool) (Account, error) {
 	if err := m.Store.WriteCreds(m.id(), name, m.P.Slots(), lc); err != nil {
 		return Account{}, err
 	}
+	_ = m.Store.Undismiss(m.id(), key)
 	return m.account(name, lc, key), nil
 }
 
@@ -259,6 +326,7 @@ func (m *Manager) Import(name string, c store.Creds, force bool) (Account, error
 	if err := m.Store.WriteCreds(m.id(), name, m.P.Slots(), c); err != nil {
 		return Account{}, err
 	}
+	_ = m.Store.Undismiss(m.id(), m.P.Identify(c).Key())
 	_, _, key, _ := m.live()
 	return m.account(name, c, key), nil
 }
@@ -361,6 +429,7 @@ func (m *Manager) Add(name string, extra []string, force bool) (Account, error) 
 	if err := m.Store.WriteCreds(m.id(), name, m.P.Slots(), after); err != nil {
 		return Account{}, err
 	}
+	_ = m.Store.Undismiss(m.id(), m.P.Identify(after).Key())
 	_, _, key, _ := m.live()
 	return m.account(name, after, key), nil
 }
@@ -484,6 +553,11 @@ func (m *Manager) Remove(name string) error {
 	defer unlock()
 	if active, _ := m.syncLive(); active == name {
 		m.logf("note: %q is the live login; it stays signed in for %s, only the saved copy is removed", name, m.P.Binary())
+		if _, _, key, err := m.live(); err == nil && key != "" {
+			if err := m.Store.Dismiss(m.id(), key); err != nil {
+				return err
+			}
+		}
 	}
 	return m.Store.Remove(m.id(), name)
 }
